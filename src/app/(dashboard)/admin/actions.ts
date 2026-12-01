@@ -1,12 +1,13 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { and, eq } from 'drizzle-orm'
+import { and, asc, count, desc, eq } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import {
   users, roles, profiles, profileSections, roleProfiles,
-  absenceTypes, expenseCategories, engagementTypes,
+  absenceTypes, engagementTypes,
+  expenseCategories, expenseCategoryRates, expenseLines, expenseReports,
   engagementStatuses, purchaseOrderLineStatuses,
   italianHolidays,
 } from '@/db/schema'
@@ -18,6 +19,7 @@ import { z } from 'zod'
 import bcrypt from 'bcryptjs'
 import { sendWelcomeEmail, sendPasswordResetEmail } from '@/lib/email'
 import { validatePassword } from '@/lib/password-rules'
+import { isValidIsoDate } from '@/lib/day-rates'
 
 // ─── USERS ────────────────────────────────────────────────────────────────────
 
@@ -446,15 +448,28 @@ export async function updateAbsenceType(
 
 // ─── EXPENSE CATEGORIES ───────────────────────────────────────────────────────
 
+export type ExpenseCategoryRateRow = { id: string; validFrom: string; amount: string }
+
 export type ExpenseCategoryRow = {
   id: string; code: string; label: string
-  requiresAttachment: boolean; isKmBased: boolean; active: boolean
+  requiresAttachment: boolean; isKmBased: boolean; isDayBased: boolean; active: boolean
+  rates: ExpenseCategoryRateRow[]  // importi giornalieri, dalla decorrenza più recente
 }
 export async function getExpenseCategories(): Promise<{ categories: ExpenseCategoryRow[] }> {
   const session = await auth()
   requireSection(session, 'PARAM_EXPENSE_CAT')
-  const cats = await db.select().from(expenseCategories).orderBy(expenseCategories.label)
-  return { categories: cats }
+  const [cats, rates] = await Promise.all([
+    db.select().from(expenseCategories).orderBy(expenseCategories.label),
+    db.select().from(expenseCategoryRates).orderBy(desc(expenseCategoryRates.validFrom)),
+  ])
+  return {
+    categories: cats.map((c) => ({
+      ...c,
+      rates: rates
+        .filter((r) => r.categoryId === c.id)
+        .map((r) => ({ id: r.id, validFrom: r.validFrom, amount: r.amount })),
+    })),
+  }
 }
 
 export async function createExpenseCategory(
@@ -481,14 +496,145 @@ export async function createExpenseCategory(
   }
 }
 
+/**
+ * Il flag "a giornata" si attiva solo se la categoria ha almeno un importo e non
+ * compare in note spese in bozza: quelle righe hanno un importo libero, che al
+ * salvataggio verrebbe sostituito da quello fisso.
+ */
 export async function updateExpenseCategory(
   id: string,
-  data: { label?: string; requiresAttachment?: boolean; isKmBased?: boolean; active?: boolean },
+  data: { label?: string; requiresAttachment?: boolean; isKmBased?: boolean; isDayBased?: boolean; active?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const session = await auth()
     requireSection(session, 'PARAM_EXPENSE_CAT')
-    await db.update(expenseCategories).set(data).where(eq(expenseCategories.id, id))
+
+    const [current] = await db.select().from(expenseCategories).where(eq(expenseCategories.id, id)).limit(1)
+    if (!current) return { ok: false, error: 'Categoria non trovata.' }
+
+    const isKmBased          = data.isKmBased          ?? current.isKmBased
+    const isDayBased         = data.isDayBased         ?? current.isDayBased
+    const requiresAttachment = data.requiresAttachment ?? current.requiresAttachment
+
+    if (isDayBased && isKmBased) {
+      return { ok: false, error: 'Una categoria non può essere sia a giornata sia basata su km.' }
+    }
+    if (isDayBased && requiresAttachment) {
+      return { ok: false, error: 'Una categoria a giornata non può richiedere l\'allegato.' }
+    }
+
+    if (isDayBased && !current.isDayBased) {
+      const [rateCount] = await db
+        .select({ c: count() })
+        .from(expenseCategoryRates)
+        .where(eq(expenseCategoryRates.categoryId, id))
+      if (Number(rateCount?.c ?? 0) === 0) {
+        return { ok: false, error: 'Inserisci prima l\'importo giornaliero.' }
+      }
+
+      const drafts = await db
+        .selectDistinct({
+          firstName: users.firstName,
+          lastName:  users.lastName,
+          year:      expenseReports.year,
+          month:     expenseReports.month,
+        })
+        .from(expenseLines)
+        .innerJoin(expenseReports, eq(expenseReports.id, expenseLines.reportId))
+        .innerJoin(users,          eq(users.id,          expenseReports.userId))
+        .where(and(eq(expenseLines.categoryId, id), eq(expenseReports.status, 'draft')))
+        .orderBy(asc(users.lastName), asc(users.firstName), asc(expenseReports.year), asc(expenseReports.month))
+      if (drafts.length > 0) {
+        const list = drafts
+          .map((d) => `${d.lastName} ${d.firstName} (${String(d.month).padStart(2, '0')}/${d.year})`)
+          .join(', ')
+        return {
+          ok: false,
+          error: `Impossibile attivare «A giornata»: la categoria è già usata con importo libero in note spese in bozza — ${list}. `
+               + 'Fai rimuovere queste righe e riprova.',
+        }
+      }
+    }
+
+    await db
+      .update(expenseCategories)
+      .set({
+        ...(data.label?.trim() && { label: data.label.trim() }),
+        ...(data.active !== undefined && { active: data.active }),
+        requiresAttachment,
+        isKmBased,
+        isDayBased,
+      })
+      .where(eq(expenseCategories.id, id))
+    revalidatePath('/admin/expense-categories')
+    return { ok: true }
+  } catch (err) {
+    if (err instanceof HttpError) return { ok: false, error: err.message }
+    return { ok: false, error: 'Errore del server.' }
+  }
+}
+
+/** Aggiunge un importo giornaliero con data di decorrenza. Le note già inviate non cambiano. */
+export async function addExpenseCategoryRate(
+  categoryId: string,
+  data: { validFrom: string; amount: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const session = await auth()
+    requireSection(session, 'PARAM_EXPENSE_CAT')
+
+    if (!isValidIsoDate(data.validFrom)) return { ok: false, error: 'Data di decorrenza non valida.' }
+    const amount = Number(String(data.amount).replace(',', '.'))
+    if (!isFinite(amount) || amount < 0.01 || amount > 9999.99) return { ok: false, error: 'Importo non valido.' }
+
+    const [cat] = await db
+      .select({ isKmBased: expenseCategories.isKmBased })
+      .from(expenseCategories)
+      .where(eq(expenseCategories.id, categoryId))
+      .limit(1)
+    if (!cat)          return { ok: false, error: 'Categoria non trovata.' }
+    if (cat.isKmBased) return { ok: false, error: 'La categoria è basata su km.' }
+
+    await db.insert(expenseCategoryRates).values({
+      categoryId,
+      validFrom: data.validFrom,
+      amount:    amount.toFixed(2),
+    })
+    revalidatePath('/admin/expense-categories')
+    return { ok: true }
+  } catch (err: any) {
+    if (err instanceof HttpError) return { ok: false, error: err.message }
+    if (err.code === '23505') return { ok: false, error: 'Esiste già un importo con questa decorrenza.' }
+    return { ok: false, error: 'Errore del server.' }
+  }
+}
+
+export async function deleteExpenseCategoryRate(
+  rateId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const session = await auth()
+    requireSection(session, 'PARAM_EXPENSE_CAT')
+
+    const [rate] = await db
+      .select({ categoryId: expenseCategoryRates.categoryId, isDayBased: expenseCategories.isDayBased })
+      .from(expenseCategoryRates)
+      .innerJoin(expenseCategories, eq(expenseCategories.id, expenseCategoryRates.categoryId))
+      .where(eq(expenseCategoryRates.id, rateId))
+      .limit(1)
+    if (!rate) return { ok: false, error: 'Importo non trovato.' }
+
+    if (rate.isDayBased) {
+      const [left] = await db
+        .select({ c: count() })
+        .from(expenseCategoryRates)
+        .where(eq(expenseCategoryRates.categoryId, rate.categoryId))
+      if (Number(left?.c ?? 0) <= 1) {
+        return { ok: false, error: 'Non puoi eliminare l\'unico importo di una categoria a giornata.' }
+      }
+    }
+
+    await db.delete(expenseCategoryRates).where(eq(expenseCategoryRates.id, rateId))
     revalidatePath('/admin/expense-categories')
     return { ok: true }
   } catch (err) {

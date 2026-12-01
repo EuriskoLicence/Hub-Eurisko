@@ -57,13 +57,14 @@ export async function GET(req: NextRequest) {
           reportId:  expenseLines.reportId,
           amountEur: expenseLines.amountEur,
           isKmBased: expenseCategories.isKmBased,
+          isDayBased: expenseCategories.isDayBased,
         })
         .from(expenseLines)
         .innerJoin(expenseCategories, eq(expenseLines.categoryId, expenseCategories.id))
         .where(inArray(expenseLines.reportId, reportIds))
 
       // Aggrega per (userId, tariffaKm del report)
-      type UserAgg = { firstName: string; lastName: string; kmTotal: number; total: number; tariffaKm: string | null }
+      type UserAgg = { firstName: string; lastName: string; kmTotal: number; dayTotal: number; total: number; tariffaKm: string | null }
       const userAggMap = new Map<string, UserAgg>()
 
       for (const l of lines) {
@@ -74,12 +75,14 @@ export async function GET(req: NextRequest) {
           firstName: meta.firstName,
           lastName:  meta.lastName,
           kmTotal:   0,
+          dayTotal:  0,
           total:     0,
           tariffaKm: kmRate,
         }
         const eur = parseFloat(l.amountEur)
         agg.total += eur
-        if (l.isKmBased) agg.kmTotal += eur
+        if (l.isKmBased)  agg.kmTotal  += eur
+        if (l.isDayBased) agg.dayTotal += eur
         userAggMap.set(key, agg)
       }
 
@@ -90,13 +93,15 @@ export async function GET(req: NextRequest) {
         const fullName = `${agg.lastName} ${agg.firstName}`
         const kmTotal  = parseFloat(agg.kmTotal.toFixed(2))
         const total    = parseFloat(agg.total.toFixed(2))
-        const altro    = parseFloat((total - kmTotal).toFixed(2))
+        const dayTotal = parseFloat(agg.dayTotal.toFixed(2))
+        const altro    = parseFloat((total - kmTotal - dayTotal).toFixed(2))
         const tariffa  = agg.tariffaKm ? `€ ${parseFloat(agg.tariffaKm).toFixed(4)}` : '—'
 
         wsRows.push([
           filterPeriodLabel,
           fullName,
           kmTotal > 0 ? `€ ${kmTotal.toFixed(2)}` : '—',
+          dayTotal > 0 ? `€ ${dayTotal.toFixed(2)}` : '—',
           altro   > 0 ? `€ ${altro.toFixed(2)}`   : '—',
           `€ ${total.toFixed(2)}`,
           tariffa,
@@ -108,10 +113,11 @@ export async function GET(req: NextRequest) {
       title:   `Note spese — ${filterPeriodLabel}`,
       columns: [
         { header: 'Periodo invio',  width: 80  },
-        { header: 'Cognome e Nome', width: 160 },
+        { header: 'Cognome e Nome', width: 110 },
         { header: 'Rimborsi km',    width: 70, align: 'right' },
-        { header: 'Altro',          width: 70, align: 'right' },
-        { header: 'Totale',         width: 70, align: 'right' },
+        { header: 'Diaria',         width: 60, align: 'right' },
+        { header: 'Altro',          width: 65, align: 'right' },
+        { header: 'Totale',         width: 65, align: 'right' },
         { header: 'Tariffa km',     width: 65, align: 'right' },
       ],
       rows: wsRows,

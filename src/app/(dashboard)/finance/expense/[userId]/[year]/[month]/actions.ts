@@ -124,6 +124,7 @@ export async function getFinanceExpenseView(
         catLabel:           expenseCategories.label,
         catRequires:        expenseCategories.requiresAttachment,
         catKmBased:         expenseCategories.isKmBased,
+        catDayBased:        expenseCategories.isDayBased,
       })
       .from(expenseLines)
       .innerJoin(expenseCategories, eq(expenseLines.categoryId, expenseCategories.id))
@@ -143,6 +144,7 @@ export async function getFinanceExpenseView(
           categoryCode:       line.catCode,
           requiresAttachment: line.catRequires,
           isKmBased:          line.catKmBased,
+          isDayBased:         line.catDayBased,
           engagementId:       line.engagementId  ?? null,
           engagementName:     eng ? `${eng.name} (${eng.code})` : null,
           kmRate:             line.catKmBased ? effectiveKmRate : null,
@@ -190,9 +192,11 @@ export async function getFinanceExpenseView(
       id: c.id, code: c.code, label: c.label,
       requiresAttachment: c.requiresAttachment,
       isKmBased: c.isKmBased,
+      isDayBased: c.isDayBased,
     })),
     engagements:  engRows,
     userTariffaKm: savedKmRate ?? userTariffaKm,
+    dayRates:      {},  // vista in sola lettura: contano gli importi salvati
     calendar,
     targetUserName,
   }

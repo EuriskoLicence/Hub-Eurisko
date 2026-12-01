@@ -51,6 +51,18 @@ function calcKmAmountEur(km: string, ratePerKm: string | null): string {
   return (k * r).toFixed(2)
 }
 
+/** Riga a giornata: giorni spuntati. */
+function rowDays(row: ExpenseRowState): number {
+  return Object.values(row.cells).filter((c) => parseFloat(c?.amountEur || '0') > 0).length
+}
+
+/** "€ 46.48/giorno" — più importi se cambiano durante il mese; null se non impostato. */
+function dayRateLabel(rates: Record<number, string | null> | undefined): string | null {
+  const distinct = Array.from(new Set(Object.values(rates ?? {}).filter((r): r is string => !!r)))
+  if (distinct.length === 0) return null
+  return `${distinct.map((r) => `€ ${parseFloat(r).toFixed(2)}`).join(' / ')} al giorno`
+}
+
 function rowTotal(row: ExpenseRowState): number {
   return Object.values(row.cells).reduce((s, c) => s + parseFloat(c?.amountEur || '0'), 0)
 }
@@ -117,7 +129,7 @@ type Props = {
 }
 
 export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Props) {
-  const { report, year, month, isFuture, rows: initialRows, categories, engagements, userTariffaKm, calendar } = data
+  const { report, year, month, isFuture, rows: initialRows, categories, engagements, userTariffaKm, dayRates, calendar } = data
   const router = useRouter()
 
   const [rows,        setRows]        = useState<ExpenseRowState[]>(initialRows)
@@ -166,6 +178,11 @@ export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Pro
       next[rowIdx]   = row
       return next
     })
+  }
+
+  /** Giorno già spuntato su un'altra riga a giornata (es. stessa diaria, altra commessa). */
+  function isDayTaken(rowIdx: number, day: number): boolean {
+    return rows.some((r, i) => i !== rowIdx && r.isDayBased && parseFloat(r.cells[day]?.amountEur || '0') > 0)
   }
 
   function clearCell(rowIdx: number, day: number) {
@@ -263,6 +280,7 @@ export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Pro
       categoryCode:       cat.code,
       requiresAttachment: cat.requiresAttachment,
       isKmBased:          cat.isKmBased,
+      isDayBased:         cat.isDayBased,
       engagementId:       engagementId,
       engagementName:     eng ? `${eng.name} (${eng.code})` : null,
       kmRate:             cat.isKmBased ? (tariffaKm || null) : null,
@@ -517,6 +535,8 @@ export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Pro
                   isPending={isPending}
                   year={year}
                   month={month}
+                  dayRates={dayRates[row.categoryId]}
+                  isDayTaken={isDayTaken}
                   onUpdateCell={updateCell}
                   onClearCell={clearCell}
                   onSetAttachment={handleSetAttachment}
@@ -574,6 +594,8 @@ export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Pro
             isPending={isPending}
             year={year}
             month={month}
+            dayRates={dayRates[row.categoryId]}
+            isDayTaken={isDayTaken}
             onUpdateCell={updateCell}
             onClearCell={clearCell}
             onSetAttachment={handleSetAttachment}
@@ -603,6 +625,7 @@ export function ExpenseGrid({ data, canRequestAmendment, readOnly = false }: Pro
               categories={categories}
               engagements={engagements}
               userTariffaKm={tariffaKm || null}
+              dayRates={dayRates}
               existingLocalIds={rows.map((r) => r.localId)}
               onAdd={addRow}
               onClose={() => setShowAddRow(false)}
@@ -734,6 +757,8 @@ type RowProps = {
   isPending:          boolean
   year:               number
   month:              number
+  dayRates:           Record<number, string | null> | undefined  // solo righe a giornata
+  isDayTaken:         (rowIdx: number, day: number) => boolean
   onUpdateCell:       (rowIdx: number, day: number, patch: Partial<CellData>) => void
   onClearCell:        (rowIdx: number, day: number) => void
   onSetAttachment:    (rowIdx: number, day: number, key: string, filename: string) => void
@@ -742,7 +767,7 @@ type RowProps = {
 }
 
 function DesktopRow({
-  row, rowIdx, workDays, isReadOnly, isPending, year, month,
+  row, rowIdx, workDays, isReadOnly, isPending, year, month, dayRates, isDayTaken,
   onUpdateCell, onClearCell, onSetAttachment, onRemoveAttachment, onRemoveRow,
 }: RowProps) {
   const total = rowTotal(row)
@@ -760,6 +785,11 @@ function DesktopRow({
         {row.kmRate && (
           <div className="text-[10px] text-gray-400 mt-0.5">€ {row.kmRate}/km</div>
         )}
+        {row.isDayBased && (
+          <div className="text-[10px] text-gray-400 mt-0.5">
+            <DayRowInfo row={row} dayRates={dayRates} isReadOnly={isReadOnly} />
+          </div>
+        )}
       </td>
 
       {/* Day cells */}
@@ -768,7 +798,19 @@ function DesktopRow({
         const isOff = d.isWeekend || d.isHoliday
         return (
           <td key={d.isoDate} className={cn('border-r border-gray-100 px-1 py-1.5 align-top', isOff && 'bg-gray-50')}>
-            {row.isKmBased ? (
+            {row.isDayBased ? (
+              <DayCell
+                cell={cell}
+                day={d.dayOfMonth}
+                rowIdx={rowIdx}
+                isReadOnly={isReadOnly}
+                isPending={isPending}
+                rate={dayRates?.[d.dayOfMonth] ?? null}
+                taken={isDayTaken(rowIdx, d.dayOfMonth)}
+                onUpdateCell={onUpdateCell}
+                onClearCell={onClearCell}
+              />
+            ) : row.isKmBased ? (
               <KmCell
                 cell={cell}
                 day={d.dayOfMonth}
@@ -961,9 +1003,85 @@ function KmCell({ cell, day, rowIdx, isReadOnly, isPending, row, year, month, on
   )
 }
 
+// ─── Day Cell (categorie a giornata) ──────────────────────────────────────────
+
+/** Sottotitolo riga: importo giornaliero (solo in modifica) e numero di giorni. */
+function DayRowInfo({ row, dayRates, isReadOnly }: { row: ExpenseRowState; dayRates: RowProps['dayRates']; isReadOnly: boolean }) {
+  const days  = rowDays(row)
+  const label = dayRateLabel(dayRates)
+  const count = `${days} ${days === 1 ? 'giorno' : 'giorni'}`
+  if (isReadOnly) return <>{count}</>
+  if (!label)     return <span className="text-amber-600">importo non impostato</span>
+  return <>{label} · {count}</>
+}
+
+type DayCellProps = {
+  cell:         CellData | undefined
+  day:          number
+  rowIdx:       number
+  isReadOnly:   boolean
+  isPending:    boolean
+  rate:         string | null   // importo in vigore quel giorno
+  taken:        boolean         // giorno già spuntato su un'altra riga a giornata
+  large?:       boolean         // mobile
+  onUpdateCell: RowProps['onUpdateCell']
+  onClearCell:  RowProps['onClearCell']
+}
+
+function DayCell({ cell, day, rowIdx, isReadOnly, isPending, rate, taken, large = false, onUpdateCell, onClearCell }: DayCellProps) {
+  const eur     = cell ? parseFloat(cell.amountEur || '0') : 0
+  const checked = eur > 0
+
+  if (isReadOnly) {
+    if (large) return <span className="text-sm">{checked ? '✓' : '—'}</span>  // su mobile l'importo è già a destra
+    if (!checked) return <span className="text-gray-300 text-[10px] block text-center">—</span>
+    return (
+      <div className="space-y-0.5 text-center">
+        <div className="text-[11px] font-medium text-gray-700">✓</div>
+        <div className="text-[10px] text-gray-400">€ {eur.toFixed(2)}</div>
+      </div>
+    )
+  }
+
+  // Un giorno già spuntato si può sempre togliere
+  const blockedReason = checked ? null
+    : taken  ? 'Giorno già indicato su un\'altra commessa'
+    : !rate  ? 'Importo non impostato per questa data'
+    : null
+
+  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!e.target.checked) { onClearCell(rowIdx, day); return }
+    if (rate) onUpdateCell(rowIdx, day, { amount: rate, currency: 'EUR', exchangeRate: '1.0000' })
+  }
+
+  return (
+    <label
+      title={blockedReason ?? undefined}
+      className={cn(
+        'flex items-center gap-1',
+        large ? 'min-h-[36px] gap-3' : 'flex-col min-w-[60px] py-0.5',
+        blockedReason ? 'cursor-not-allowed' : 'cursor-pointer',
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={isPending || blockedReason !== null}
+        onChange={handleChange}
+        className={cn(
+          'rounded border-gray-300 text-blue-600 disabled:opacity-40',
+          large ? 'h-6 w-6' : 'h-4 w-4',
+        )}
+      />
+      {large && blockedReason && <span className="text-xs text-gray-400">{blockedReason}</span>}
+      {!large && checked && <span className="text-[10px] text-blue-600">€ {eur.toFixed(2)}</span>}
+    </label>
+  )
+}
+
 // ─── Mobile Row Card ──────────────────────────────────────────────────────────
 
-function MobileRowCard({ row, rowIdx, workDays, isReadOnly, isPending, year, month, onUpdateCell, onClearCell, onSetAttachment, onRemoveAttachment, onRemoveRow }: RowProps) {
+function MobileRowCard({ row, rowIdx, workDays, isReadOnly, isPending, year, month, dayRates, isDayTaken, onUpdateCell, onClearCell, onSetAttachment, onRemoveAttachment, onRemoveRow }: RowProps) {
   const [expanded, setExpanded] = useState(false)
   const total = rowTotal(row)
 
@@ -984,9 +1102,14 @@ function MobileRowCard({ row, rowIdx, workDays, isReadOnly, isPending, year, mon
           {row.kmRate && (
             <div className="text-xs text-gray-400">€ {row.kmRate}/km</div>
           )}
+          {row.isDayBased && (
+            <div className="text-xs text-gray-400">
+              <DayRowInfo row={row} dayRates={dayRates} isReadOnly={isReadOnly} />
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-blue-700">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-sm font-semibold text-blue-700 whitespace-nowrap">
             {total > 0 ? `€ ${total.toFixed(2)}` : '—'}
           </span>
           {!isReadOnly && (
@@ -1014,7 +1137,20 @@ function MobileRowCard({ row, rowIdx, workDays, isReadOnly, isPending, year, mon
                   <div className={cn('text-xs font-medium', d.isHoliday ? 'text-amber-500' : 'text-gray-700')}>{d.dayOfMonth}</div>
                 </div>
                 <div className="flex-1">
-                  {row.isKmBased ? (
+                  {row.isDayBased ? (
+                    <DayCell
+                      cell={cell ?? undefined}
+                      day={d.dayOfMonth}
+                      rowIdx={rowIdx}
+                      isReadOnly={isReadOnly}
+                      isPending={isPending}
+                      rate={dayRates?.[d.dayOfMonth] ?? null}
+                      taken={isDayTaken(rowIdx, d.dayOfMonth)}
+                      large
+                      onUpdateCell={onUpdateCell}
+                      onClearCell={onClearCell}
+                    />
+                  ) : row.isKmBased ? (
                     isReadOnly ? (
                       <span className="text-sm">{cell?.kmDistance ? `${cell.kmDistance} km` : '—'}</span>
                     ) : (
@@ -1088,12 +1224,13 @@ type AddRowDropdownProps = {
   categories:       ExpensePageData['categories']
   engagements:      ExpensePageData['engagements']
   userTariffaKm:    string | null
+  dayRates:         ExpensePageData['dayRates']
   existingLocalIds: string[]
   onAdd:            (categoryId: string, engagementId: string | null) => void
   onClose:          () => void
 }
 
-function AddRowDropdown({ categories, engagements, userTariffaKm, existingLocalIds, onAdd, onClose }: AddRowDropdownProps) {
+function AddRowDropdown({ categories, engagements, userTariffaKm, dayRates, existingLocalIds, onAdd, onClose }: AddRowDropdownProps) {
   const [selectedCat, setSelectedCat] = useState('')
   const [selectedEng, setSelectedEng] = useState('')
 
@@ -1126,6 +1263,15 @@ function AddRowDropdown({ categories, engagements, userTariffaKm, existingLocalI
           {userTariffaKm
             ? <>Tariffa km: <span className="font-semibold">€ {userTariffaKm}/km</span></>
             : <span className="text-amber-600">Tariffa km non impostata nel profilo utente.</span>
+          }
+        </div>
+      )}
+
+      {cat?.isDayBased && (
+        <div className="rounded-lg bg-violet-50 border border-violet-100 px-3 py-2 text-xs text-violet-700">
+          {dayRateLabel(dayRates[cat.id])
+            ? <>Importo fisso: <span className="font-semibold">{dayRateLabel(dayRates[cat.id])}</span>. Spunta i giorni nella griglia.</>
+            : <span className="text-amber-600">Importo giornaliero non impostato: contatta l&apos;amministratore.</span>
           }
         </div>
       )}

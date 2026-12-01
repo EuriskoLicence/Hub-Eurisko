@@ -10,6 +10,7 @@ export type ExpenseCategoryOption = {
   label:              string
   requiresAttachment: boolean
   isKmBased:          boolean
+  isDayBased:         boolean  // a giornata: importo fisso, l'utente indica solo i giorni
 }
 
 export type EngagementOption = {
@@ -41,6 +42,7 @@ export type ExpenseRowState = {
   categoryCode:       string
   requiresAttachment: boolean
   isKmBased:          boolean
+  isDayBased:         boolean
   engagementId:       string | null
   engagementName:     string | null                    // nome commessa (per visualizzazione)
   kmRate:             string | null                    // tariffa km dell'utente (per calcolo EUR da km)
@@ -73,6 +75,7 @@ export type ExpensePageData = {
   categories:   ExpenseCategoryOption[]
   engagements:  EngagementOption[]
   userTariffaKm: string | null      // tariffa km dell'utente (per categorie km-based)
+  dayRates:     Record<string, Record<number, string | null>>  // categoria a giornata → giorno → importo in vigore
   calendar:     import('@/types/timesheet').CalendarDaySerialized[]
 }
 

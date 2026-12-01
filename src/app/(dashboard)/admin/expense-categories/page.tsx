@@ -5,6 +5,7 @@ import { getExpenseCategories } from '../actions'
 import { ExpenseCatClient } from '@/components/admin/ExpenseCatClient'
 import { Tag, PaperclipIcon } from 'lucide-react'
 import { ATTACHMENTS_ENABLED } from '@/lib/features'
+import { toIsoDate } from '@/lib/day-rates'
 
 export const metadata = { title: 'Categorie spese' }
 
@@ -13,16 +14,18 @@ export default async function AdminExpenseCatPage() {
   if (!session || !hasSection(session, 'PARAM_EXPENSE_CAT')) redirect('/dashboard')
 
   const { categories } = await getExpenseCategories()
+  const now   = new Date()
+  const today = toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate())
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       <div className="flex items-center gap-3">
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-green-100">
           <Tag className="h-5 w-5 text-green-600" />
         </div>
         <div>
           <h1 className="text-xl font-bold text-gray-900">Categorie spese</h1>
-          <p className="text-sm text-gray-500">Categorie nota spese (la tariffa km è configurabile per utente)</p>
+          <p className="text-sm text-gray-500">Categorie nota spese (la tariffa km è configurabile per utente, gli importi a giornata per categoria)</p>
         </div>
       </div>
 
@@ -39,7 +42,7 @@ export default async function AdminExpenseCatPage() {
         </div>
       )}
 
-      <ExpenseCatClient categories={categories} />
+      <ExpenseCatClient categories={categories} today={today} />
     </div>
   )
 }

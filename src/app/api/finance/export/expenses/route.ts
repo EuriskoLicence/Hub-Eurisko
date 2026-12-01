@@ -28,6 +28,8 @@ export async function GET(req: NextRequest) {
       'Periodo invio',
       'Cognome e Nome',
       'Rimborsi km',
+      'Diaria',
+      'Giorni diaria',
       'Altro',
       'Totale',
       'Tariffa km',
@@ -66,19 +68,20 @@ export async function GET(req: NextRequest) {
         { userId: r.userId, firstName: r.firstName, lastName: r.lastName, tariffaKm: r.tariffaKm },
       ]))
 
-      // Righe di spesa con flag isKmBased
+      // Righe di spesa con flag isKmBased / isDayBased (a giornata: 1 riga = 1 giorno)
       const lines = await db
         .select({
           reportId:  expenseLines.reportId,
           amountEur: expenseLines.amountEur,
           isKmBased: expenseCategories.isKmBased,
+          isDayBased: expenseCategories.isDayBased,
         })
         .from(expenseLines)
         .innerJoin(expenseCategories, eq(expenseLines.categoryId, expenseCategories.id))
         .where(inArray(expenseLines.reportId, reportIds))
 
       // Aggrega per (userId, tariffaKm del report)
-      type UserAgg = { firstName: string; lastName: string; kmTotal: number; total: number; tariffaKm: string | null }
+      type UserAgg = { firstName: string; lastName: string; kmTotal: number; dayTotal: number; dayCount: number; total: number; tariffaKm: string | null }
       const userAggMap = new Map<string, UserAgg>()
 
       for (const l of lines) {
@@ -89,12 +92,15 @@ export async function GET(req: NextRequest) {
           firstName: meta.firstName,
           lastName:  meta.lastName,
           kmTotal:   0,
+          dayTotal:  0,
+          dayCount:  0,
           total:     0,
           tariffaKm: kmRate,
         }
         const eur = parseFloat(l.amountEur)
         agg.total += eur
-        if (l.isKmBased) agg.kmTotal += eur
+        if (l.isKmBased)  agg.kmTotal += eur
+        if (l.isDayBased) { agg.dayTotal += eur; agg.dayCount += 1 }
         userAggMap.set(key, agg)
       }
 
@@ -105,11 +111,12 @@ export async function GET(req: NextRequest) {
       for (const agg of sorted) {
         const fullName = `${agg.lastName} ${agg.firstName}`
         const kmTotal  = parseFloat(agg.kmTotal.toFixed(2))
+        const dayTotal = parseFloat(agg.dayTotal.toFixed(2))
         const total    = parseFloat(agg.total.toFixed(2))
-        const altro    = parseFloat((total - kmTotal).toFixed(2))
+        const altro    = parseFloat((total - kmTotal - dayTotal).toFixed(2))
         const tariffa  = agg.tariffaKm ? parseFloat(agg.tariffaKm).toFixed(4) : ''
 
-        wsRows.push([filterPeriodLabel, fullName, kmTotal, altro, total, tariffa])
+        wsRows.push([filterPeriodLabel, fullName, kmTotal, dayTotal, agg.dayCount, altro, total, tariffa])
       }
     }
 
@@ -129,6 +136,8 @@ export async function GET(req: NextRequest) {
       { wch: 16 }, // Periodo invio
       { wch: 28 }, // Cognome e Nome
       { wch: 14 }, // Rimborsi km
+      { wch: 14 }, // Diaria
+      { wch: 13 }, // Giorni diaria
       { wch: 14 }, // Altro
       { wch: 14 }, // Totale
       { wch: 12 }, // Tariffa km

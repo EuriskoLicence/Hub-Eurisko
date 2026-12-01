@@ -92,6 +92,13 @@
       "when": 1782230928873,
       "tag": "0012_oda_billing_client",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796123149101,
+      "tag": "0013_expense_day_rates",
+      "breakpoints": true
     }
   ]
 }

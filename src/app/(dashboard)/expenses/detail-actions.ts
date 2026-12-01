@@ -1,17 +1,18 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { and, eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import { ATTACHMENTS_ENABLED } from '@/lib/features'
 import {
-  expenseReports, expenseLines, expenseCategories,
+  expenseReports, expenseLines, expenseCategories, expenseCategoryRates,
   engagementUsers, engagements, projects, clients,
   users,
 } from '@/db/schema'
 import { requireSection, HttpError } from '@/lib/permissions/auth-helpers'
 import { getMonthCalendar } from '@/lib/italian-calendar'
+import { rateForDate, applyDayRates, toIsoDate, type DayRate } from '@/lib/day-rates'
 import { sendAmendmentRequestedEmail, sendAmendmentReviewedEmail } from '@/lib/email'
 import type {
   ExpensePageData, ExpenseReportData, ExpenseRowState,
@@ -50,6 +51,23 @@ function isFutureMonth(year: number, month: number): boolean {
   const now = new Date()
   return year > now.getFullYear() ||
     (year === now.getFullYear() && month > now.getMonth() + 1)
+}
+
+/** Importi giornalieri (con decorrenza) per categoria. */
+async function loadDayRates(): Promise<Map<string, DayRate[]>> {
+  const rows = await db
+    .select({
+      categoryId: expenseCategoryRates.categoryId,
+      validFrom:  expenseCategoryRates.validFrom,
+      amount:     expenseCategoryRates.amount,
+    })
+    .from(expenseCategoryRates)
+  const map = new Map<string, DayRate[]>()
+  for (const r of rows) {
+    if (!map.has(r.categoryId)) map.set(r.categoryId, [])
+    map.get(r.categoryId)!.push({ validFrom: r.validFrom, amount: r.amount })
+  }
+  return map
 }
 
 // ─── Carica dati pagina mese (senza auto-creazione) ──────────────────────────
@@ -122,6 +140,22 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
     isWorkingDay: d.isWorkingDay,
   }))
 
+  // Importi a giornata in vigore per ciascun giorno del mese
+  const ratesByCategory = await loadDayRates()
+  const dayRates: ExpensePageData['dayRates'] = {}
+  function dayRatesFor(categoryId: string): Record<number, string | null> {
+    if (!dayRates[categoryId]) {
+      const rates = ratesByCategory.get(categoryId) ?? []
+      dayRates[categoryId] = Object.fromEntries(
+        calendar.map((d) => [d.dayOfMonth, rateForDate(rates, toIsoDate(year, month, d.dayOfMonth))]),
+      )
+    }
+    return dayRates[categoryId]
+  }
+  for (const c of catRows) {
+    if (c.isDayBased) dayRatesFor(c.id)
+  }
+
   // Righe griglia (solo se esiste il report)
   const rowMap = new Map<string, ExpenseRowState>()
   if (r) {
@@ -144,6 +178,7 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
         catLabel:           expenseCategories.label,
         catRequires:        expenseCategories.requiresAttachment,
         catKmBased:         expenseCategories.isKmBased,
+        catDayBased:        expenseCategories.isDayBased,
       })
       .from(expenseLines)
       .innerJoin(expenseCategories, eq(expenseLines.categoryId, expenseCategories.id))
@@ -161,6 +196,7 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
           categoryCode:       line.catCode,
           requiresAttachment: line.catRequires,
           isKmBased:          line.catKmBased,
+          isDayBased:         line.catDayBased,
           engagementId:       line.engagementId  ?? null,
           engagementName:     eng ? `${eng.name} (${eng.code})` : null,
           kmRate:             line.catKmBased ? userTariffaKm : null,
@@ -169,12 +205,15 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
       }
       const row = rowMap.get(rowKey)!
       const day = parseInt(line.date.split('-')[2])
+      // A giornata: in bozza si mostra l'importo in vigore (quello che verrà salvato),
+      // nelle note inviate resta l'importo salvato
+      const dayRate = line.catDayBased && r.status === 'draft' ? dayRatesFor(line.categoryId)[day] : null
       row.cells[day] = {
         lineId:             line.id,
-        amount:             line.amount,
+        amount:             dayRate ?? line.amount,
         currency:           line.currency,
         exchangeRate:       line.exchangeRate,
-        amountEur:          line.amountEur,
+        amountEur:          dayRate ?? line.amountEur,
         kmDistance:         line.kmDistance  ?? '',
         description:        line.description,
         attachmentKey:      line.attachmentKey      ?? null,
@@ -208,9 +247,11 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
       id: c.id, code: c.code, label: c.label,
       requiresAttachment: c.requiresAttachment,
       isKmBased: c.isKmBased,
+      isDayBased: c.isDayBased,
     })),
     engagements:  engRows,
     userTariffaKm: userTariffaKm,
+    dayRates,
     calendar,
   }
 }
@@ -219,6 +260,30 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
 
 const IT_MONTHS_SAVE = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno',
                         'Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre']
+
+/** Righe a giornata: importo stabilito dal server (vedi applyDayRates). */
+async function resolveDayBasedLines(
+  year:  number,
+  month: number,
+  lines: SaveLine[],
+): Promise<{ ok: true; lines: SaveLine[] } | { ok: false; error: string }> {
+  const categoryIds = Array.from(new Set(lines.map((l) => l.categoryId)))
+  if (categoryIds.length === 0) return { ok: true, lines }
+
+  const dayCats = await db
+    .select({ id: expenseCategories.id, label: expenseCategories.label })
+    .from(expenseCategories)
+    .where(and(inArray(expenseCategories.id, categoryIds), eq(expenseCategories.isDayBased, true)))
+  if (dayCats.length === 0) return { ok: true, lines }
+
+  return applyDayRates(
+    lines,
+    new Map(dayCats.map((c) => [c.id, c.label])),
+    await loadDayRates(),
+    year,
+    month,
+  )
+}
 
 export async function saveExpenseLines(
   reportId: string | null,
@@ -234,6 +299,12 @@ export async function saveExpenseLines(
     if (isFutureMonth(year, month)) {
       return { ok: false, error: 'Non puoi modificare mesi futuri.' }
     }
+
+    // Categorie a giornata: l'importo lo stabilisce il server (quello del client è ignorato).
+    // Verifiche prima di qualsiasi scrittura.
+    const dayBased = await resolveDayBasedLines(year, month, lines)
+    if (!dayBased.ok) return dayBased
+    lines = dayBased.lines
 
     let actualReportId = reportId
 

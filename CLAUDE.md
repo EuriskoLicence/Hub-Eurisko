@@ -75,7 +75,7 @@ src/app/
 - **Hierarchy**: `clients` → `projects` → `engagements` → `engagement_users`
 - **Timesheet**: `absence_types` (shortCode 2-char unique, `part_time_only` flag), `timesheet_entries`, `timesheet_months`
 - **Extra hours**: `timesheet_extra_entries`, `timesheet_extra_months`
-- **Expenses**: `expense_categories`, `vehicle_types`, `expense_reports`, `expense_lines`
+- **Expenses**: `expense_categories` (flags `is_km_based`, `is_day_based`), `expense_category_rates` (daily amount with `valid_from`, for day-based categories), `vehicle_types`, `expense_reports`, `expense_lines`
 - **Calendar**: `italian_holidays`
 - **Purchase Orders (OdA)**:
   - `purchase_orders` — testata (code 6-digit via PG sequence `purchase_orders_code_seq`,
@@ -149,6 +149,14 @@ Records invoices and credit notes issued to clients, with positions matchable to
 - **Report `oda-per-commessa` filters**: two distinct responsible filters — `odaResponsibleId` (OdA responsible; excludes engagements without OdA) and `projectResponsibleId` (project responsible; keeps them).
 - No emails yet (deferred backlog: residual-based OdA-line filter in the invoice dropdown, OdA currency field).
 
+### Day-based expense categories (DIARIA)
+`expense_categories.is_day_based` marks categories with a fixed daily amount: the user only ticks days in `ExpenseGrid` (`DayCell`), one `expense_lines` row = one day. Enabled on DIARIA from `/admin/expense-categories`; mutually exclusive with `is_km_based` and with mandatory attachments.
+
+- **Amount by date**: `expense_category_rates` (unique category + `valid_from`); each day uses the latest rate with `valid_from <= date` (`rateForDate` in `src/lib/day-rates.ts`, unit-tested).
+- **Server decides the amount**: `saveExpenseLines` runs `applyDayRates` before any write — client amounts are ignored, a missing rate or more than one day-based line on the same date (even on different engagements) is an error. Sent reports keep the saved `amount_eur`; drafts show and save the rate in force.
+- **Activation guard** (`updateExpenseCategory`): needs at least one rate and no lines of that category in draft reports (the error lists user + month).
+- Finance exports have a dedicated "Diaria" column (plus "Giorni diaria" in Excel); `Altro = Totale − km − diaria`.
+
 ### Engagement extra-only flag
 `engagement_users.extra_only` (default `false`) lets the project responsible mark an assignment so the user sees that engagement only in `/timesheet-extra`, not in `/timesheet`. Toggled inline from `EngagementCard.tsx` via `setEngagementUserExtraOnly`. The ordinary timesheet query filters `extra_only = false`, but `saveTimesheetEntries` adds back engagements already referenced by existing entries of the same `(user, year, month)` so historical rows on engagements later flagged extra-only can still be edited/deleted.
 
@@ -195,4 +203,5 @@ Centralized in `src/lib/password-rules.ts` — exports `validatePassword(pwd)` r
 ## Git / Deploy
 - Repo: `github.com/EuriskoLicence/Hub-Eurisko` (public, main branch)
 - Vercel auto-deploys on push to `main`
+- Migrations 0012 and 0013 are applied by hand in the Neon SQL Editor and are NOT recorded in `drizzle.__drizzle_migrations`; both are idempotent, so a later `npm run db:migrate` re-runs them safely. Apply a migration BEFORE pushing code that reads the new columns
 - Always `git push origin main` after committing — commits without push don't trigger deploy

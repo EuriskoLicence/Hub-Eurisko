@@ -291,8 +291,21 @@ export const expenseCategories = pgTable('expense_categories', {
   label:              text('label').notNull(),
   requiresAttachment: boolean('requires_attachment').notNull().default(true),
   isKmBased:          boolean('is_km_based').notNull().default(false),
+  isDayBased:         boolean('is_day_based').notNull().default(false), // a giornata: importo fisso da expense_category_rates
   active:             boolean('active').notNull().default(true),
 })
+
+// Importi giornalieri (categorie a giornata, es. DIARIA) con data di decorrenza:
+// ogni giorno usa l'importo con validFrom più recente <= data
+export const expenseCategoryRates = pgTable('expense_category_rates', {
+  id:         uuid('id').primaryKey().defaultRandom(),
+  categoryId: uuid('category_id').notNull().references(() => expenseCategories.id),
+  validFrom:  date('valid_from').notNull(),
+  amount:     numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  createdAt:  timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  uniqCategoryValidFrom: unique().on(t.categoryId, t.validFrom),
+}))
 
 export const expenseReports = pgTable('expense_reports', {
   id:                      uuid('id').primaryKey().defaultRandom(),
