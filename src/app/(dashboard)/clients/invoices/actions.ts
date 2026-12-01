@@ -52,11 +52,16 @@ export type InvoiceDetail = {
     description:           string
     amount:                string
     purchaseOrderLineId:   string | null
-    odaLineLabel:          string | null  // "OdA {code}/{lineCode} — {descr}"
+    odaLineLabel:          string | null  // vedi fmtOdaLine()
   }[]
 }
 
 export type OdaLineOption = { id: string; label: string; inactive?: boolean }
+
+/** "OdA {codice}/{posizione} — N. {numero OdA del cliente} — {descrizione}" */
+function fmtOdaLine(p: { poCode: string; poNumber: string; lineCode: string; description: string }): string {
+  return `OdA ${p.poCode}/${p.lineCode} — N. ${p.poNumber} — ${p.description}`
+}
 
 // ─── READ ─────────────────────────────────────────────────────────────────────
 
@@ -162,6 +167,7 @@ export async function getInvoiceDetail(id: string): Promise<InvoiceDetail | null
       polCode:               purchaseOrderLines.code,
       polDescription:        purchaseOrderLines.description,
       poCode:                purchaseOrders.code,
+      poNumber:              purchaseOrders.number,
     })
     .from(invoiceLines)
     .leftJoin(purchaseOrderLines, eq(purchaseOrderLines.id, invoiceLines.purchaseOrderLineId))
@@ -194,7 +200,9 @@ export async function getInvoiceDetail(id: string): Promise<InvoiceDetail | null
       description:           l.description,
       amount:                l.amount,
       purchaseOrderLineId:   l.purchaseOrderLineId,
-      odaLineLabel:          l.poCode ? `OdA ${l.poCode}/${l.polCode} — ${l.polDescription}` : null,
+      odaLineLabel:          l.poCode && l.poNumber && l.polCode && l.polDescription
+        ? fmtOdaLine({ poCode: l.poCode, poNumber: l.poNumber, lineCode: l.polCode, description: l.polDescription })
+        : null,
     })),
   }
 }
@@ -218,6 +226,7 @@ export async function getOdaLinesForClient(billingClientId: string): Promise<Oda
       description: purchaseOrderLines.description,
       amount:      purchaseOrderLines.amount,
       poCode:      purchaseOrders.code,
+      poNumber:    purchaseOrders.number,
     })
     .from(purchaseOrderLines)
     .innerJoin(purchaseOrders,            eq(purchaseOrders.id, purchaseOrderLines.purchaseOrderId))
@@ -230,7 +239,7 @@ export async function getOdaLinesForClient(billingClientId: string): Promise<Oda
 
   return rows.map((r) => ({
     id:    r.id,
-    label: `OdA ${r.poCode}/${r.lineCode} — ${r.description} (€ ${Number(r.amount).toFixed(2)})`,
+    label: `${fmtOdaLine(r)} (€ ${Number(r.amount).toFixed(2)})`,
   }))
 }
 
@@ -250,6 +259,7 @@ export async function getReferencedUnselectableOdaLines(invoiceId: string): Prom
       description: purchaseOrderLines.description,
       amount:      purchaseOrderLines.amount,
       poCode:      purchaseOrders.code,
+      poNumber:    purchaseOrders.number,
       statusCode:  purchaseOrderLineStatuses.code,
     })
     .from(invoiceLines)
@@ -263,7 +273,7 @@ export async function getReferencedUnselectableOdaLines(invoiceId: string): Prom
 
   return rows.map((r) => ({
     id:       r.id,
-    label:    `OdA ${r.poCode}/${r.lineCode} — ${r.description} (€ ${Number(r.amount).toFixed(2)}) [${r.statusCode ?? 'Senza stato'}]`,
+    label:    `${fmtOdaLine(r)} (€ ${Number(r.amount).toFixed(2)}) [${r.statusCode ?? 'Senza stato'}]`,
     inactive: true,
   }))
 }

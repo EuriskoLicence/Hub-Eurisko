@@ -209,6 +209,7 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
                       value={r.purchaseOrderLineId}
                       onChange={(e) => update(i, { purchaseOrderLineId: e.target.value })}
                       disabled={!canManage || isPending}
+                      title={odaLines.find((o) => o.id === r.purchaseOrderLineId)?.label}
                       className="w-full rounded border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50"
                     >
                       <option value="">Seleziona…</option>
