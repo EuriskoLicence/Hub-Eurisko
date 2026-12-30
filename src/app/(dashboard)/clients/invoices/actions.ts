@@ -1,15 +1,17 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { and, eq, sql, asc, count } from 'drizzle-orm'
+import { and, eq, sql, asc, count, inArray } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import {
-  invoices, invoiceAttachments, invoiceLines,
+  invoices, invoiceAttachments, invoiceLines, invoiceLineYears,
   clients, purchaseOrders, purchaseOrderLines, purchaseOrderLineStatuses,
 } from '@/db/schema'
 import { requireSection, HttpError } from '@/lib/permissions/auth-helpers'
 import { deleteObject } from '@/lib/r2'
+import { normalizeSplits, validateSplits, sameSplits, type YearSplit } from '@/lib/invoice-years'
 import { z } from 'zod'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -53,6 +55,7 @@ export type InvoiceDetail = {
     amount:                string
     purchaseOrderLineId:   string | null
     odaLineLabel:          string | null  // vedi fmtOdaLine()
+    yearSplits:            YearSplit[]    // [] = tutto sull'anno della data documento
   }[]
 }
 
@@ -61,6 +64,22 @@ export type OdaLineOption = { id: string; label: string; inactive?: boolean }
 /** "OdA {codice}/{posizione} — N. {numero OdA del cliente} — {descrizione}" */
 function fmtOdaLine(p: { poCode: string; poNumber: string; lineCode: string; description: string }): string {
   return `OdA ${p.poCode}/${p.lineCode} — N. ${p.poNumber} — ${p.description}`
+}
+
+/** Ripartizioni per anno delle posizioni di una fattura (chiave: id posizione). */
+async function loadYearSplits(invoiceId: string): Promise<Map<string, YearSplit[]>> {
+  const rows = await db
+    .select({ lineId: invoiceLineYears.invoiceLineId, year: invoiceLineYears.year, amount: invoiceLineYears.amount })
+    .from(invoiceLineYears)
+    .innerJoin(invoiceLines, eq(invoiceLines.id, invoiceLineYears.invoiceLineId))
+    .where(eq(invoiceLines.invoiceId, invoiceId))
+    .orderBy(asc(invoiceLineYears.year))
+  const map = new Map<string, YearSplit[]>()
+  for (const r of rows) {
+    if (!map.has(r.lineId)) map.set(r.lineId, [])
+    map.get(r.lineId)!.push({ year: r.year, amount: Number(r.amount) })
+  }
+  return map
 }
 
 // ─── READ ─────────────────────────────────────────────────────────────────────
@@ -175,6 +194,8 @@ export async function getInvoiceDetail(id: string): Promise<InvoiceDetail | null
     .where(eq(invoiceLines.invoiceId, id))
     .orderBy(asc(invoiceLines.lineNumber))
 
+  const splitsByLine = await loadYearSplits(id)
+
   return {
     id:             h.id,
     clientId:       h.clientId,
@@ -203,6 +224,7 @@ export async function getInvoiceDetail(id: string): Promise<InvoiceDetail | null
       odaLineLabel:          l.poCode && l.poNumber && l.polCode && l.polDescription
         ? fmtOdaLine({ poCode: l.poCode, poNumber: l.poNumber, lineCode: l.polCode, description: l.polDescription })
         : null,
+      yearSplits:            splitsByLine.get(l.id) ?? [],
     })),
   }
 }
@@ -518,8 +540,14 @@ const InvoiceLineSchema = z.object({
   description:           z.string().min(1, 'Testo posizione obbligatorio.').max(500),
   amount:                z.number().refine((n) => isFinite(n) && Math.abs(n) > 0.001, 'Importo posizione non valido.'),
   purchaseOrderLineId:   z.string().uuid().nullable().optional(),
+  yearSplits:            z.array(z.object({ year: z.number(), amount: z.number() })).max(30),
 })
 
+/**
+ * Salva posizioni e ripartizioni per anno in un'unica operazione (db.batch = transazione).
+ * Restituisce id e numero di ogni posizione, nell'ordine ricevuto: la griglia li riusa,
+ * così un secondo salvataggio aggiorna le posizioni nuove invece di ricrearle.
+ */
 export async function saveInvoiceLines(
   invoiceId: string,
   lines: {
@@ -529,8 +557,9 @@ export async function saveInvoiceLines(
     description: string
     amount: number
     purchaseOrderLineId?: string | null
+    yearSplits: YearSplit[]
   }[],
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; lines: { id: string; lineNumber: number }[] } | { ok: false; error: string }> {
   try {
     const session = await auth()
     requireSection(session, 'INVOICES_MANAGE')
@@ -553,7 +582,10 @@ export async function saveInvoiceLines(
 
     // Testata
     const headRows = await db
-      .select({ totalAmount: invoices.totalAmount, vatAmount: invoices.vatAmount, clientId: invoices.clientId })
+      .select({
+        totalAmount: invoices.totalAmount, vatAmount: invoices.vatAmount,
+        clientId: invoices.clientId, documentDate: invoices.documentDate,
+      })
       .from(invoices)
       .where(eq(invoices.id, invoiceId))
       .limit(1)
@@ -568,6 +600,13 @@ export async function saveInvoiceLines(
         ok: false,
         error: `La somma delle posizioni (€${sumAmount.toFixed(2)}) non corrisponde a Totale Documento − IVA (€${expected.toFixed(2)}).`,
       }
+    }
+
+    // Ripartizioni per anno: la somma deve essere uguale all'importo della posizione
+    for (const l of parsedLines) {
+      const splitError = validateSplits(l.amount, l.yearSplits, head.documentDate)
+      if (splitError) return { ok: false, error: `Ripartizione di «${l.description.trim()}»: ${splitError}` }
+      l.yearSplits = normalizeSplits(l.yearSplits, head.documentDate)
     }
 
     // Le posizioni OdA abbinate devono appartenere a OdA con lo stesso CLIENTE FATTURAZIONE
@@ -598,55 +637,68 @@ export async function saveInvoiceLines(
       .from(invoiceLines)
       .where(eq(invoiceLines.invoiceId, invoiceId))
 
-    // 1) delete righe non più in lista
-    const incomingIds = parsedLines.filter((l) => l.id).map((l) => l.id!) as string[]
-    const toDelete = existingLines.filter((e) => !incomingIds.includes(e.id))
-    if (toDelete.length > 0) {
-      await db.delete(invoiceLines).where(
-        sql`${invoiceLines.id} = ANY(ARRAY[${sql.join(toDelete.map((d) => sql`${d.id}::uuid`), sql`, `)}])`,
-      )
+    const numberById = new Map(existingLines.map((e) => [e.id, e.lineNumber]))
+
+    // Una posizione con id non più presente è stata eliminata altrove (altra scheda o altro utente)
+    if (parsedLines.some((l) => l.id && !numberById.has(l.id))) {
+      return { ok: false, error: 'Le posizioni sono state modificate nel frattempo. Ricarica la pagina e riprova.' }
     }
 
-    // 2) update righe esistenti
-    for (const l of parsedLines.filter((p) => p.id)) {
-      await db
-        .update(invoiceLines)
-        .set({
-          isOdaRelated:          l.isOdaRelated,
-          isTravelReimbursement: l.isTravelReimbursement,
-          description:           l.description.trim(),
-          amount:                l.amount.toFixed(2),
-          purchaseOrderLineId:   l.isOdaRelated ? (l.purchaseOrderLineId ?? null) : null,
-        })
-        .where(eq(invoiceLines.id, l.id!))
-    }
+    const incomingIds = new Set(parsedLines.map((l) => l.id).filter((id): id is string => !!id))
+    const toDelete    = existingLines.filter((e) => !incomingIds.has(e.id)).map((e) => e.id)
 
-    // 3) insert nuove righe con lineNumber progressivo (continua dal max rimasto)
-    const newLines = parsedLines.filter((p) => !p.id)
-    if (newLines.length > 0) {
-      const remainingNumbers = existingLines
-        .filter((e) => incomingIds.includes(e.id))
-        .map((e) => e.lineNumber)
-      let maxNumber = remainingNumbers.reduce((m, n) => Math.max(m, n), 0)
+    // Nuove righe: lineNumber progressivo (continua dal max rimasto) e id assegnati qui
+    let maxNumber = existingLines
+      .filter((e) => incomingIds.has(e.id))
+      .reduce((m, e) => Math.max(m, e.lineNumber), 0)
 
-      const inserts = newLines.map((l) => {
+    const savedSplits = await loadYearSplits(invoiceId)
+    const writes: BatchItem<'pg'>[] = []
+    const saved:  { id: string; lineNumber: number }[] = []
+
+    // 1) delete righe non più in lista (le ripartizioni seguono in cascata)
+    if (toDelete.length > 0) writes.push(db.delete(invoiceLines).where(inArray(invoiceLines.id, toDelete)))
+
+    for (const l of parsedLines) {
+      const values = {
+        isOdaRelated:          l.isOdaRelated,
+        isTravelReimbursement: l.isTravelReimbursement,
+        description:           l.description.trim(),
+        amount:                l.amount.toFixed(2),
+        purchaseOrderLineId:   l.isOdaRelated ? (l.purchaseOrderLineId ?? null) : null,
+      }
+
+      // 2) update righe esistenti / 3) insert nuove righe
+      const lineId = l.id ?? crypto.randomUUID()
+      if (l.id) {
+        writes.push(db.update(invoiceLines).set(values).where(eq(invoiceLines.id, l.id)))
+        saved.push({ id: lineId, lineNumber: numberById.get(l.id)! })
+      } else {
         maxNumber += 1
-        return {
-          invoiceId,
-          lineNumber:            maxNumber,
-          isOdaRelated:          l.isOdaRelated,
-          isTravelReimbursement: l.isTravelReimbursement,
-          description:           l.description.trim(),
-          amount:                l.amount.toFixed(2),
-          purchaseOrderLineId:   l.isOdaRelated ? (l.purchaseOrderLineId ?? null) : null,
+        writes.push(db.insert(invoiceLines).values({ id: lineId, invoiceId, lineNumber: maxNumber, ...values }))
+        saved.push({ id: lineId, lineNumber: maxNumber })
+      }
+
+      // 4) ripartizione: riscritta solo se cambiata, per conservare autore e data
+      const before = savedSplits.get(lineId) ?? []
+      if (!sameSplits(before, l.yearSplits)) {
+        if (before.length > 0) writes.push(db.delete(invoiceLineYears).where(eq(invoiceLineYears.invoiceLineId, lineId)))
+        if (l.yearSplits.length > 0) {
+          writes.push(db.insert(invoiceLineYears).values(l.yearSplits.map((y) => ({
+            invoiceLineId: lineId,
+            year:          y.year,
+            amount:        y.amount.toFixed(2),
+            createdBy:     session.user.id,
+          }))))
         }
-      })
-      await db.insert(invoiceLines).values(inserts)
+      }
     }
+
+    await db.batch(writes as [BatchItem<'pg'>, ...BatchItem<'pg'>[]])
 
     revalidatePath(`/clients/invoices/${invoiceId}`)
     revalidatePath('/clients/invoices')
-    return { ok: true }
+    return { ok: true, lines: saved }
   } catch (err) {
     if (err instanceof HttpError) return { ok: false, error: err.message }
     console.error('saveInvoiceLines error:', err)

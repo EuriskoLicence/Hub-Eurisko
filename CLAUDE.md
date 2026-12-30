@@ -58,7 +58,7 @@ src/app/
       orders/           # Purchase Orders (OdA): list + new + [id] detail
       invoices/         # Invoicing (fatture/note credito): list + new + [id] detail
       reports/          # Hours per engagement, engagement list, users-per-engagement,
-                        # OdA list, OdA per engagement
+                        # OdA list, OdA per engagement, revenue per engagement, invoice line splits
     finance/            # HR Finance: amendments, exports, user views
     admin/              # Parametric tables: users, roles, absences, expense-categories,
                         # engagement-types, engagement-statuses, po-line-statuses, holidays
@@ -95,6 +95,9 @@ src/app/
     `is_oda_related` default TRUE, `is_travel_reimbursement` default false,
     optional FK to `purchase_order_lines`; balance rule: sum(amount) must equal
     totalAmount − vatAmount, epsilon 0.01)
+  - `invoice_line_years` — optional split of a position's amount over several years
+    (`year`, `amount`, `created_by`, unique line + year); no rows = everything in the
+    year of the document date
 
 - **Flags added to existing tables**:
   - `engagement_types.no_oda` — when true, engagements of this type are excluded
@@ -146,6 +149,8 @@ Records invoices and credit notes issued to clients, with positions matchable to
 - **OdA line options**: `getOdaLinesForClient(billingClientId)` matches the OdA's `billing_client_id` against the invoice's billing client (`invoices.clientId`) AND is a WHITELIST on status code `'AUT'` or `'PAR'` (lines with no status or any other status, e.g. `'INV'`, are excluded). Historical OdA whose `billing_client_id` is still NULL won't match until backfilled. Lines already matched by the current invoice but no longer selectable are still shown via `getReferencedUnselectableOdaLines` (label suffixed with their status code, option disabled). Additional filters (e.g. residual amount to invoice) intentionally deferred.
 - **Edit/delete always allowed** (explicit boss decision): `deleteInvoice` works even with positions (DB cascade + best-effort R2 cleanup, window.confirm in UI); header edit prompts confirm when totals change and lines exist; client change blocked only while lines exist.
 - **Invoiced amount per OdA line** (shown in reports `clients/reports/oda-list` and `oda-per-commessa`, only to users with `INVOICES_VIEW`): sum of matched `invoice_lines.amount` with **invoices positive, credit notes negative**; "da fatturare" = OdA line amount − invoiced. Shared modules, used by both reports: `src/lib/oda-invoicing.ts` (query + per-row fields; caller must check `INVOICES_VIEW`), `src/lib/oda-coherence.ts` (coherence rule), `src/components/orders/CoherenceBadge.tsx`. The coherence check compares the manual line status with the amounts: invoiced 0 → expected `AUT`, partial → `PAR`, full → `INV`; over-invoicing and net-negative are flagged. OdA have no currency (implicitly EUR): lines matched to non-EUR invoices are summed without conversion and flagged.
+- **Split by year** (`invoice_line_years`): edited per position from `InvoiceLinesGrid` (`InvoiceLineYearsModal`), saved together with the positions. Rules in `src/lib/invoice-years.ts` (unit-tested, compared in cents): sum of the years = position amount, no duplicate year, same sign, max ±10 years from the document; a single share on the document year is stored as "no split", so it follows a later date change. `saveInvoiceLines` writes positions + splits in one `db.batch` (transaction), rewrites a split only when it changed (keeps author/date) and returns ids + line numbers so the grid never re-creates freshly saved positions.
+- **Revenue reports** (`INVOICES_VIEW`), both built on `loadRevenueLines()` in `src/lib/invoice-revenue.ts` (caller must check the permission; credit notes negative): `clients/reports/ricavi-commessa` — one mandatory year at a time, client → project → engagement via invoice line → OdA line → engagement, positions without OdA under "Senza commessa", filter options include inactive engagements and future years; `clients/reports/ripartizioni-fatture` — only the split positions, one column per year, with author and date. OdA reports keep using the full position amount, whatever the split.
 - **Report `oda-per-commessa` filters**: two distinct responsible filters — `odaResponsibleId` (OdA responsible; excludes engagements without OdA) and `projectResponsibleId` (project responsible; keeps them).
 - No emails yet (deferred backlog: residual-based OdA-line filter in the invoice dropdown, OdA currency field).
 
@@ -203,5 +208,5 @@ Centralized in `src/lib/password-rules.ts` — exports `validatePassword(pwd)` r
 ## Git / Deploy
 - Repo: `github.com/EuriskoLicence/Hub-Eurisko` (public, main branch)
 - Vercel auto-deploys on push to `main`
-- Migrations 0012 and 0013 are applied by hand in the Neon SQL Editor and are NOT recorded in `drizzle.__drizzle_migrations`; both are idempotent, so a later `npm run db:migrate` re-runs them safely. Apply a migration BEFORE pushing code that reads the new columns
+- Migrations 0012, 0013 and 0014 are applied by hand on Neon and are NOT recorded in `drizzle.__drizzle_migrations`; all are idempotent, so a later `npm run db:migrate` re-runs them safely. Apply a migration BEFORE pushing code that reads the new columns
 - Always `git push origin main` after committing — commits without push don't trigger deploy

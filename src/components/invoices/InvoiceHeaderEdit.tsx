@@ -18,6 +18,7 @@ type Props = {
   vatAmount:      string
   headerText:     string | null
   hasLines:       boolean
+  hasYearSplits:  boolean  // almeno una posizione ripartita su più anni
   clients:        ClientOption[]
   canManage:      boolean
 }
@@ -26,7 +27,7 @@ const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'] as const
 
 export function InvoiceHeaderEdit({
   invoiceId, clientId, documentDate, documentNumber, type, currency,
-  totalAmount, vatAmount, headerText, hasLines, clients, canManage,
+  totalAmount, vatAmount, headerText, hasLines, hasYearSplits, clients, canManage,
 }: Props) {
   const router = useRouter()
   const [editing,   setEditing]   = useState(false)
@@ -60,6 +61,14 @@ export function InvoiceHeaderEdit({
     if (totalsChanging && hasLines) {
       const ok = window.confirm(
         'La fattura ha già delle posizioni. Modificando Totale o IVA la somma delle posizioni potrebbe non quadrare più: dovrai riallineare le posizioni. Procedere?'
+      )
+      if (!ok) return
+    }
+
+    const [oldYear, newYear] = [documentDate.slice(0, 4), dt.slice(0, 4)]
+    if (hasYearSplits && oldYear !== newYear) {
+      const ok = window.confirm(
+        `Alcune posizioni sono ripartite per anno. Con la nuova data la loro ripartizione NON cambia; le posizioni non ripartite passano dal ${oldYear} al ${newYear}. Procedere?`
       )
       if (!ok) return
     }

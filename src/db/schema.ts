@@ -439,6 +439,19 @@ export const invoiceLines = pgTable('invoice_lines', {
   uniqInvoiceLine: unique().on(t.invoiceId, t.lineNumber),
 }))
 
+// Ripartizione per anno di competenza di una posizione fattura (regole in src/lib/invoice-years.ts).
+// Nessuna riga = tutto l'importo nell'anno della data documento.
+export const invoiceLineYears = pgTable('invoice_line_years', {
+  id:            uuid('id').primaryKey().defaultRandom(),
+  invoiceLineId: uuid('invoice_line_id').notNull().references(() => invoiceLines.id, { onDelete: 'cascade' }),
+  year:          integer('year').notNull(),
+  amount:        numeric('amount', { precision: 12, scale: 2 }).notNull(), // Σ quote = invoice_lines.amount
+  createdBy:     uuid('created_by').notNull().references(() => users.id),  // chi ha fatto la ripartizione
+  createdAt:     timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  uniqLineYear: unique().on(t.invoiceLineId, t.year),
+}))
+
 // ─── Relations ────────────────────────────────────────────────────────────────
 
 export const sectionsRelations = relations(sections, ({ many }) => ({

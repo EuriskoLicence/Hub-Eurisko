@@ -2,9 +2,11 @@
 
 import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Plus, Trash2, Save, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { Plus, Trash2, Save, AlertCircle, CheckCircle2, CalendarRange } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { saveInvoiceLines } from '@/app/(dashboard)/clients/invoices/actions'
+import { validateSplits, type YearSplit } from '@/lib/invoice-years'
+import { InvoiceLineYearsModal } from './InvoiceLineYearsModal'
 
 type LineRow = {
   id?:                   string
@@ -14,12 +16,14 @@ type LineRow = {
   description:           string
   amount:                string  // string per controllo input
   purchaseOrderLineId:   string
+  yearSplits:            YearSplit[]  // [] = tutto sull'anno della data documento
 }
 
 type OdaLineOption = { id: string; label: string; inactive?: boolean }
 
 type Props = {
   invoiceId:    string
+  documentDate: string   // testata
   totalAmount:  string   // testata
   vatAmount:    string   // testata
   currency:     string
@@ -31,6 +35,7 @@ type Props = {
     description: string
     amount: string
     purchaseOrderLineId: string | null
+    yearSplits: YearSplit[]
   }[]
   odaLines:  OdaLineOption[]
   canManage: boolean
@@ -41,7 +46,12 @@ function num(s: string): number {
   return isFinite(v) ? v : 0
 }
 
-export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, initialLines, odaLines, canManage }: Props) {
+/** Stato confrontabile delle righe, per segnalare le modifiche non salvate. */
+function snapshot(rows: LineRow[]): string {
+  return JSON.stringify(rows.map((r) => [r.isOdaRelated, r.isTravelReimbursement, r.description.trim(), num(r.amount), r.purchaseOrderLineId, r.yearSplits]))
+}
+
+export function InvoiceLinesGrid({ invoiceId, documentDate, totalAmount, vatAmount, currency, initialLines, odaLines, canManage }: Props) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState('')
@@ -56,8 +66,12 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
       description:           l.description,
       amount:                l.amount,
       purchaseOrderLineId:   l.purchaseOrderLineId ?? '',
+      yearSplits:            l.yearSplits,
     })),
   )
+  const [savedState, setSavedState] = useState(() => snapshot(rows))
+  const [yearsIdx,   setYearsIdx]   = useState<number | null>(null)  // riga con la pop-up ripartizione aperta
+  const dirty = snapshot(rows) !== savedState
 
   function fmtCur(n: number) {
     return new Intl.NumberFormat('it-IT', { style: 'currency', currency }).format(n)
@@ -75,6 +89,7 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
       description:           '',
       amount:                '',
       purchaseOrderLineId:   '',
+      yearSplits:            [],
     }])
   }
 
@@ -92,6 +107,11 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
     }))
   }
 
+  /** Ripartizione non più coerente con l'importo (cambiato dopo averla fatta). */
+  function splitError(r: LineRow): string | null {
+    return validateSplits(num(r.amount), r.yearSplits, documentDate)
+  }
+
   function handleSave() {
     setError('')
     if (rows.length === 0) { setError('Inserire almeno una posizione.'); return }
@@ -103,18 +123,25 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
       if (!r.description.trim())                  { setError('Tutte le posizioni devono avere un testo.'); return }
       if (num(r.amount) === 0)                    { setError('Tutti gli importi devono essere diversi da 0.'); return }
       if (r.isOdaRelated && !r.purchaseOrderLineId) { setError('Le posizioni riferite a OdA devono avere una posizione OdA abbinata.'); return }
+      const splitErr = splitError(r)
+      if (splitErr) { setError(`Ripartizione di «${r.description.trim()}» da aggiornare: ${splitErr}`); return }
     }
+    const sent = rows
 
     startTransition(async () => {
-      const res = await saveInvoiceLines(invoiceId, rows.map((r) => ({
+      const res = await saveInvoiceLines(invoiceId, sent.map((r) => ({
         id:                    r.id,
         isOdaRelated:          r.isOdaRelated,
         isTravelReimbursement: r.isTravelReimbursement,
         description:           r.description.trim(),
         amount:                num(r.amount),
         purchaseOrderLineId:   r.isOdaRelated ? r.purchaseOrderLineId : null,
+        yearSplits:            r.yearSplits,
       })))
       if (res.ok) {
+        // Le posizioni nuove ricevono id e numero: un secondo salvataggio le aggiorna, non le ricrea
+        setRows(sent.map((r, i) => ({ ...r, ...res.lines[i] })))
+        setSavedState(snapshot(sent))
         setSavedFlash(true)
         setTimeout(() => setSavedFlash(false), 2000)
         router.refresh()
@@ -150,7 +177,7 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
               <th className="text-left px-3 py-2 font-medium text-gray-600">Testo posizione</th>
               <th className="text-right px-3 py-2 font-medium text-gray-600 w-28">Importo</th>
               <th className="text-left px-3 py-2 font-medium text-gray-600">Posizione OdA</th>
-              {canManage && <th className="w-10" />}
+              <th className="w-20" />
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -202,6 +229,7 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
                     className="w-full rounded border border-gray-200 px-2 py-1 text-sm text-right tabular-nums focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50
                                [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                   />
+                  <SplitNote splits={r.yearSplits} error={splitError(r)} />
                 </td>
                 <td className="px-3 py-2">
                   {r.isOdaRelated ? (
@@ -221,8 +249,9 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
                     <span className="text-xs text-gray-300">—</span>
                   )}
                 </td>
-                {canManage && (
-                  <td className="px-2 py-2">
+                <td className="px-2 py-2 whitespace-nowrap text-right">
+                  <YearsButton row={r} canManage={canManage} disabled={isPending} hasError={!!splitError(r)} onClick={() => setYearsIdx(i)} />
+                  {canManage && (
                     <button
                       type="button"
                       onClick={() => removeRow(i)}
@@ -232,8 +261,8 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
-                  </td>
-                )}
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -253,16 +282,19 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
               <span className="font-mono text-xs text-gray-500">
                 {r.lineNumber ? `Posizione ${r.lineNumber}` : 'Nuova posizione'}
               </span>
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => removeRow(i)}
-                  disabled={isPending}
-                  className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                <YearsButton row={r} canManage={canManage} disabled={isPending} hasError={!!splitError(r)} onClick={() => setYearsIdx(i)} />
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => removeRow(i)}
+                    disabled={isPending}
+                    className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2 text-sm text-gray-700">
@@ -306,6 +338,7 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
               />
               <span className="text-base text-gray-400 self-center">{currency}</span>
             </div>
+            <SplitNote splits={r.yearSplits} error={splitError(r)} />
             {r.isOdaRelated && (
               <select
                 value={r.purchaseOrderLineId}
@@ -335,6 +368,9 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
               ? '✓ Quadrato'
               : `Differenza: ${diff > 0 ? '+' : ''}${fmtCur(diff)}`}
           </span>
+          {canManage && dirty && (
+            <span className="text-xs font-medium text-amber-700">Modifiche non salvate: premi «Salva posizioni».</span>
+          )}
         </div>
         {canManage && (
           <div className="flex items-center gap-2">
@@ -359,6 +395,53 @@ export function InvoiceLinesGrid({ invoiceId, totalAmount, vatAmount, currency, 
           </div>
         )}
       </div>
+
+      {yearsIdx !== null && rows[yearsIdx] && (
+        <InvoiceLineYearsModal
+          lineLabel={rows[yearsIdx].description.trim() || 'Nuova posizione'}
+          lineAmount={num(rows[yearsIdx].amount)}
+          documentDate={documentDate}
+          currency={currency}
+          splits={rows[yearsIdx].yearSplits}
+          readOnly={!canManage}
+          onConfirm={(yearSplits) => { update(yearsIdx, { yearSplits }); setYearsIdx(null) }}
+          onClose={() => setYearsIdx(null)}
+        />
+      )}
     </div>
   )
+}
+
+/** Pulsante che apre la ripartizione per anno; con sola visualizzazione compare solo se c'è. */
+function YearsButton({ row, canManage, disabled, hasError, onClick }: {
+  row: LineRow; canManage: boolean; disabled: boolean; hasError: boolean; onClick: () => void
+}) {
+  const isSplit = row.yearSplits.length > 0
+  if (!canManage && !isSplit) return null
+  const noAmount = num(row.amount) === 0
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || noAmount}
+      title={noAmount ? "Inserisci prima l'importo" : isSplit ? 'Ripartita per anno' : 'Ripartisci su più anni'}
+      aria-label="Ripartizione per anno"
+      className={cn(
+        'rounded p-1 disabled:opacity-40',
+        hasError ? 'bg-red-50 text-red-600 hover:bg-red-100'
+        : isSplit ? 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100'
+        : 'text-gray-400 hover:bg-indigo-50 hover:text-indigo-600',
+      )}
+    >
+      <CalendarRange className="h-3.5 w-3.5" />
+    </button>
+  )
+}
+
+/** Sotto l'importo: gli anni della ripartizione, o l'avviso se non torna più con l'importo. */
+function SplitNote({ splits, error }: { splits: YearSplit[]; error: string | null }) {
+  if (splits.length === 0) return null
+  return error
+    ? <div className="mt-0.5 text-[11px] font-medium text-red-600 text-right">Ripartizione da aggiornare</div>
+    : <div className="mt-0.5 text-[11px] text-indigo-600 text-right">{splits.map((s) => s.year).join(' · ')}</div>
 }

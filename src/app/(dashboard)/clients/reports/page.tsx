@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { hasSection } from '@/lib/permissions/auth-helpers'
-import { BarChart2, Clock, ChevronRight, List, Users, ShoppingCart, Tag, CalendarRange } from 'lucide-react'
+import { BarChart2, Clock, ChevronRight, List, Users, ShoppingCart, Tag, CalendarRange, CalendarClock, TrendingUp } from 'lucide-react'
 import Link from 'next/link'
 
 export const metadata = { title: 'Report' }
@@ -13,7 +13,7 @@ type ReportCard = {
   icon:        React.ElementType
   color:       string
   iconColor:   string
-  requires?:   'CLIENTS_VIEW' | 'PURCHASE_ORDERS_VIEW'
+  requires?:   'CLIENTS_VIEW' | 'PURCHASE_ORDERS_VIEW' | 'INVOICES_VIEW'
 }
 
 const REPORTS: ReportCard[] = [
@@ -70,6 +70,24 @@ const REPORTS: ReportCard[] = [
     color:       'bg-fuchsia-50 border-fuchsia-100',
     iconColor:   'bg-fuchsia-100 text-fuchsia-600',
     requires:    'PURCHASE_ORDERS_VIEW',
+  },
+  {
+    title:       'Report ricavi per commessa',
+    description: 'Ricavi di un anno per cliente, progetto e commessa, con il dettaglio delle fatture. Tiene conto delle posizioni ripartite su più anni.',
+    href:        '/clients/reports/ricavi-commessa',
+    icon:        TrendingUp,
+    color:       'bg-emerald-50 border-emerald-100',
+    iconColor:   'bg-emerald-100 text-emerald-600',
+    requires:    'INVOICES_VIEW',
+  },
+  {
+    title:       'Ripartizioni posizioni fattura',
+    description: 'Le posizioni fattura ripartite per anno: quote, autore e data della ripartizione.',
+    href:        '/clients/reports/ripartizioni-fatture',
+    icon:        CalendarClock,
+    color:       'bg-indigo-50 border-indigo-100',
+    iconColor:   'bg-indigo-100 text-indigo-600',
+    requires:    'INVOICES_VIEW',
   },
 ]
 

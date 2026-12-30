@@ -115,6 +115,7 @@ export default async function InvoiceDetailPage({ params }: Props) {
           vatAmount={inv.vatAmount}
           headerText={inv.headerText}
           hasLines={inv.lines.length > 0}
+          hasYearSplits={inv.lines.some((l) => l.yearSplits.length > 0)}
           clients={clientsList.map((c) => ({ id: c.id, name: c.name, code: c.code }))}
           canManage={canManage}
         />
@@ -138,6 +139,7 @@ export default async function InvoiceDetailPage({ params }: Props) {
         </h2>
         <InvoiceLinesGrid
           invoiceId={inv.id}
+          documentDate={inv.documentDate}
           totalAmount={inv.totalAmount}
           vatAmount={inv.vatAmount}
           currency={inv.currency}
@@ -149,6 +151,7 @@ export default async function InvoiceDetailPage({ params }: Props) {
             description:           l.description,
             amount:                l.amount,
             purchaseOrderLineId:   l.purchaseOrderLineId,
+            yearSplits:            l.yearSplits,
           }))}
           odaLines={odaLines}
           canManage={canManage}
