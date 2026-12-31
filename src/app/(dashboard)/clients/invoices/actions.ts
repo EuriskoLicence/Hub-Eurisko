@@ -11,12 +11,16 @@ import {
 } from '@/db/schema'
 import { requireSection, HttpError } from '@/lib/permissions/auth-helpers'
 import { deleteObject } from '@/lib/r2'
+import { describeDuplicate } from '@/lib/invoice-duplicates'
 import { normalizeSplits, validateSplits, sameSplits, type YearSplit } from '@/lib/invoice-years'
 import { z } from 'zod'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type InvoiceType = 'invoice' | 'credit_note'
+
+/** `duplicate`: non salvato perché numero e anno esistono già; si può ripetere con `allowDuplicate`. */
+export type InvoiceSaveError = { ok: false; error: string; duplicate?: boolean }
 
 export type InvoiceRow = {
   id:               string
@@ -327,7 +331,8 @@ export async function createInvoice(
     headerText?: string | null
     attachments: { key: string; filename: string }[]
   },
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  allowDuplicate = false,
+): Promise<{ ok: true; id: string } | InvoiceSaveError> {
   try {
     const session = await auth()
     requireSection(session, 'INVOICES_MANAGE')
@@ -343,6 +348,11 @@ export async function createInvoice(
           return { ok: false, error: 'Allegato con percorso non valido.' }
         }
       }
+    }
+
+    if (allowDuplicate !== true) {
+      const duplicate = await describeDuplicate(parsed.data.documentNumber, parsed.data.documentDate)
+      if (duplicate) return { ok: false, error: duplicate, duplicate: true }
     }
 
     const insertValues: any = {
@@ -398,7 +408,8 @@ export async function updateInvoice(
     totalAmount?: number; vatAmount?: number
     headerText?: string | null
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  allowDuplicate = false,
+): Promise<{ ok: true } | InvoiceSaveError> {
   try {
     const session = await auth()
     requireSection(session, 'INVOICES_MANAGE')
@@ -407,7 +418,9 @@ export async function updateInvoice(
     if (!parsed.success) return { ok: false, error: parsed.error.errors[0].message }
 
     const existingRows = await db
-      .select({ clientId: invoices.clientId })
+      .select({
+        clientId: invoices.clientId, documentDate: invoices.documentDate, documentNumber: invoices.documentNumber,
+      })
       .from(invoices)
       .where(eq(invoices.id, id))
       .limit(1)
@@ -422,6 +435,17 @@ export async function updateInvoice(
       if (Number(cnt[0]?.c ?? 0) > 0) {
         return { ok: false, error: 'Non puoi cambiare cliente: la fattura ha già posizioni. Eliminale prima di cambiare cliente.' }
       }
+    }
+
+    // Avviso doppioni solo se cambia il numero o l'anno: correggere altri dati non deve riproporlo
+    const old  = existingRows[0]
+    const num  = parsed.data.documentNumber ?? old.documentNumber
+    const date = parsed.data.documentDate   ?? old.documentDate
+    const renumbered = num.trim().toLowerCase() !== old.documentNumber.trim().toLowerCase()
+                    || date.slice(0, 4) !== old.documentDate.slice(0, 4)
+    if (renumbered && allowDuplicate !== true) {
+      const duplicate = await describeDuplicate(num, date, id)
+      if (duplicate) return { ok: false, error: duplicate, duplicate: true }
     }
 
     const set: Record<string, unknown> = { updatedAt: new Date() }

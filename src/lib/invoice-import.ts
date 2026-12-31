@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { clients, invoices } from '@/db/schema'
 import { deleteObject, putObject } from '@/lib/r2'
+import { sameNumberAndYear } from './invoice-duplicates'
 import { parseInvoicePdf, sameVat, type InvoicePdfData } from './invoice-pdf'
 import { extractPdfTexts } from './invoice-pdf-extract'
 
@@ -16,10 +17,7 @@ export type InvoiceImportResult =
   | { status: 'duplicate'; data: InvoicePdfData; invoiceId: string }
   | { status: 'blocked';   data: InvoicePdfData | null; reason: string }
 
-/** Stesso numero nello stesso anno: è la regola anti-doppione. */
-const sameDocument = (d: InvoicePdfData) => sql`
-  lower(trim(${invoices.documentNumber})) = ${d.documentNumber.toLowerCase()}
-  AND extract(year from ${invoices.documentDate}) = ${Number(d.documentDate.slice(0, 4))}::int`
+const sameDocument = (d: InvoicePdfData) => sameNumberAndYear(d.documentNumber, d.documentDate)
 
 async function findDuplicate(d: InvoicePdfData): Promise<string | null> {
   const [row] = await db.select({ id: invoices.id }).from(invoices).where(sameDocument(d)).limit(1)

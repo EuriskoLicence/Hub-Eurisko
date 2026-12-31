@@ -74,7 +74,7 @@ export function InvoiceHeaderEdit({
     }
 
     startTransition(async () => {
-      const res = await updateInvoice(invoiceId, {
+      const data = {
         clientId:       cli,
         documentDate:   dt,
         documentNumber: num.trim(),
@@ -83,7 +83,12 @@ export function InvoiceHeaderEdit({
         totalAmount:    totNum,
         vatAmount:      vatNum,
         headerText:     txt.trim() || null,
-      })
+      }
+      let res = await updateInvoice(invoiceId, data)
+      if (!res.ok && res.duplicate) {
+        if (!window.confirm(`${res.error}\n\nVuoi salvare comunque?`)) return
+        res = await updateInvoice(invoiceId, data, true)
+      }
       if (res.ok) {
         setEditing(false)
         router.refresh()

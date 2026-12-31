@@ -57,7 +57,7 @@ export function NewInvoiceForm({ clients }: Props) {
       return
     }
     startTransition(async () => {
-      const res = await createInvoice({
+      const data = {
         id:             invoiceId,
         clientId,
         documentDate,
@@ -68,7 +68,12 @@ export function NewInvoiceForm({ clients }: Props) {
         vatAmount:      vatNum,
         headerText:     headerText.trim() || null,
         attachments,
-      })
+      }
+      let res = await createInvoice(data)
+      if (!res.ok && res.duplicate) {
+        if (!window.confirm(`${res.error}\n\nVuoi salvare comunque?`)) return
+        res = await createInvoice(data, true)
+      }
       if (res.ok) {
         router.push(`/clients/invoices/${res.id}`)
         router.refresh()
