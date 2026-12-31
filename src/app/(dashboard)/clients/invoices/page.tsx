@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { hasSection } from '@/lib/permissions/auth-helpers'
-import { FileText, Plus, ChevronRight, Building2, Calendar, Euro, Paperclip, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { FileText, Plus, Upload, ChevronRight, Building2, Calendar, Euro, Paperclip, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { getInvoices, type InvoiceType } from './actions'
 import { getClientList } from '../actions'
 import { ClientFilterSelect } from '@/components/ui/ClientFilterSelect'
@@ -53,13 +53,22 @@ export default async function InvoicesListPage({ searchParams }: Props) {
           </div>
         </div>
         {canManage && (
-          <Link
-            href="/clients/invoices/new"
-            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            Nuovo documento
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/clients/invoices/import"
+              className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+            >
+              <Upload className="h-4 w-4" />
+              Importa fatture
+            </Link>
+            <Link
+              href="/clients/invoices/new"
+              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" />
+              Nuovo documento
+            </Link>
+          </div>
         )}
       </div>
 

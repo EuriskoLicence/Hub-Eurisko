@@ -29,6 +29,7 @@ node --env-file=.env.local -e "require('tsx/cjs'); require('./src/db/seed.ts')"
 - **Cloudflare R2** (S3-compatible) for expense attachments
 - **Resend** for transactional emails
 - **pdf-lib / xlsx-js-style** for PDF/Excel exports
+- **unpdf** (pinned to 1.6.2: 3.x needs Node 22+) to read invoice PDFs, **fflate** to open zips in the browser
 
 ## Architecture
 
@@ -56,7 +57,7 @@ src/app/
     expenses/           # Expense reports (year grid + monthly detail)
     clients/            # Clients, projects, engagements, reports
       orders/           # Purchase Orders (OdA): list + new + [id] detail
-      invoices/         # Invoicing (fatture/note credito): list + new + [id] detail
+      invoices/         # Invoicing (fatture/note credito): list + new + import (from PDF) + [id] detail
       reports/          # Hours per engagement, engagement list, users-per-engagement,
                         # OdA list, OdA per engagement, revenue per engagement, invoice line splits
     finance/            # HR Finance: amendments, exports, user views
@@ -64,6 +65,7 @@ src/app/
                         # engagement-types, engagement-statuses, po-line-statuses, holidays
   api/
     attachments/[...key]/ # Proxy GET/DELETE to R2 (auth-gated, kind-branched ACL)
+    invoices/import/      # Creates invoices from the PDFs (one PDF per request, preview | create)
     upload/presigned-url/ # Issues R2 presigned PUT URL (kind: expense | purchase-order | invoice)
     export/me/            # User's own exports (CSV + PDF)
     finance/export/       # Finance-level exports (CSV + PDF, excludes partTimeOnly absences)
@@ -151,6 +153,7 @@ Records invoices and credit notes issued to clients, with positions matchable to
 - **Invoiced amount per OdA line** (shown in reports `clients/reports/oda-list` and `oda-per-commessa`, only to users with `INVOICES_VIEW`): sum of matched `invoice_lines.amount` with **invoices positive, credit notes negative**; "da fatturare" = OdA line amount − invoiced. Shared modules, used by both reports: `src/lib/oda-invoicing.ts` (query + per-row fields; caller must check `INVOICES_VIEW`), `src/lib/oda-coherence.ts` (coherence rule), `src/components/orders/CoherenceBadge.tsx`. The coherence check compares the manual line status with the amounts: invoiced 0 → expected `AUT`, partial → `PAR`, full → `INV`; over-invoicing and net-negative are flagged. OdA have no currency (implicitly EUR): lines matched to non-EUR invoices are summed without conversion and flagged.
 - **Split by year** (`invoice_line_years`): edited per position from `InvoiceLinesGrid` (`InvoiceLineYearsModal`), saved together with the positions. Rules in `src/lib/invoice-years.ts` (unit-tested, compared in cents): sum of the years = position amount, no duplicate year, same sign, max ±10 years from the document; a single share on the document year is stored as "no split", so it follows a later date change. `saveInvoiceLines` writes positions + splits in one `db.batch` (transaction), rewrites a split only when it changed (keeps author/date) and returns ids + line numbers so the grid never re-creates freshly saved positions.
 - **Revenue reports** (`INVOICES_VIEW`), both built on `loadRevenueLines()` in `src/lib/invoice-revenue.ts` (caller must check the permission; credit notes negative): `clients/reports/ricavi-commessa` — one mandatory year at a time, client → project → engagement via invoice line → OdA line → engagement, positions without OdA under "Senza commessa", filter options include inactive engagements and future years; `clients/reports/ripartizioni-fatture` — only the split positions, one column per year, with author and date. OdA reports keep using the full position amount, whatever the split.
+- **Import from PDF** (`/clients/invoices/import`, `INVOICES_MANAGE`): PDFs or a zip (unzipped in the browser) → mandatory preview → creates header + PDF attachment, **no positions**, always EUR. `src/lib/invoice-pdf.ts` = pure parser of the Eurisko invoice layout (unit-tested; reads each value on the same row as its label, never by text order), `invoice-pdf-extract.ts` = unpdf, `invoice-import.ts` = checks + creation. The server re-reads the PDF on creation: amounts never come from the browser. Blocked, to be entered by hand: credit notes, unknown layout, missing VAT number, amounts that don't add up; also blocked: no client (or more than one, or inactive) with that VAT number. Duplicate = same number + same year, enforced with an advisory lock in the same transaction as the insert. Real invoices must not be used as test fixtures (public repo).
 - **Report `oda-per-commessa` filters**: two distinct responsible filters — `odaResponsibleId` (OdA responsible; excludes engagements without OdA) and `projectResponsibleId` (project responsible; keeps them).
 - No emails yet (deferred backlog: residual-based OdA-line filter in the invoice dropdown, OdA currency field).
 

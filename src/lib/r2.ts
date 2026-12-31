@@ -39,6 +39,13 @@ export async function getPresignedGetUrl(
 }
 
 /**
+ * Carica un file dal server (importazione fatture).
+ */
+export async function putObject(key: string, body: Uint8Array, contentType: string): Promise<void> {
+  await r2.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: contentType }))
+}
+
+/**
  * Elimina un oggetto dal bucket R2.
  */
 export async function deleteObject(key: string): Promise<void> {
