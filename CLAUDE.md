@@ -22,7 +22,7 @@ node --env-file=.env.local -e "require('tsx/cjs'); require('./src/db/seed.ts')"
 
 ## Stack
 
-- **Next.js 14.2.3** App Router, server components + server actions
+- **Next.js 14.2.35** App Router, server components + server actions
 - **NextAuth v5 beta** — JWT sessions (8h), credentials provider
 - **Drizzle ORM** + **Neon PostgreSQL** (serverless)
 - **Tailwind CSS** + Radix UI + Lucide icons
