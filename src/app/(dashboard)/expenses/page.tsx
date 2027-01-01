@@ -8,11 +8,12 @@ import { ArrowLeft } from 'lucide-react'
 
 export const metadata = { title: 'Note spese' }
 
-export default async function ExpensesListPage({
-  searchParams,
-}: {
-  searchParams: { year?: string }
-}) {
+export default async function ExpensesListPage(
+  props: {
+    searchParams: Promise<{ year?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'EXPENSES')) redirect('/dashboard')
 

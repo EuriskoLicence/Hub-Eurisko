@@ -9,7 +9,7 @@ import { CreateProjectButton } from '@/components/clients/CreateProjectButton'
 import { countryName } from '@/lib/countries'
 import type { ClientDetail } from '../actions'
 
-type Props = { params: { clientId: string } }
+type Props = { params: Promise<{ clientId: string }> }
 
 export async function generateMetadata({ params }: Props) {
   return { title: 'Dettaglio cliente' }
@@ -80,7 +80,8 @@ function AnagraficaSection({ client }: { client: ClientDetail }) {
   )
 }
 
-export default async function ClientDetailPage({ params }: Props) {
+export default async function ClientDetailPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

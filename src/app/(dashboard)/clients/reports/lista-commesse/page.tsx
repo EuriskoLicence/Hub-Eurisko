@@ -36,7 +36,8 @@ function RemainingCell({ value }: { value: number | null }) {
   )
 }
 
-export default async function ListaCommessePage({ searchParams }: { searchParams: SP }) {
+export default async function ListaCommessePage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

@@ -10,15 +10,17 @@ import { CreateEngagementButton } from '@/components/clients/CreateEngagementBut
 import { ActiveOnlyToggle } from '@/components/ui/ActiveOnlyToggle'
 
 type Props = {
-  params:       { clientId: string; projectId: string }
-  searchParams: { onlyActive?: string }
+  params: Promise<{ clientId: string; projectId: string }>
+  searchParams: Promise<{ onlyActive?: string }>
 }
 
 export async function generateMetadata() {
   return { title: 'Dettaglio progetto' }
 }
 
-export default async function ProjectDetailPage({ params, searchParams }: Props) {
+export default async function ProjectDetailPage(props: Props) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

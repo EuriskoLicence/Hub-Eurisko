@@ -23,7 +23,8 @@ type SP = {
   userId?:        string
 }
 
-export default async function OreCommessaPage({ searchParams }: { searchParams: SP }) {
+export default async function OreCommessaPage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

@@ -9,11 +9,12 @@ import { InvoiceHeaderEdit }        from '@/components/invoices/InvoiceHeaderEdi
 import { InvoiceAttachmentsManager } from '@/components/invoices/InvoiceAttachmentsManager'
 import { InvoiceLinesGrid }         from '@/components/invoices/InvoiceLinesGrid'
 
-type Props = { params: { id: string } }
+type Props = { params: Promise<{ id: string }> }
 
 export const metadata = { title: 'Dettaglio documento' }
 
-export default async function InvoiceDetailPage({ params }: Props) {
+export default async function InvoiceDetailPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'INVOICES_VIEW')) redirect('/dashboard')
   const canManage = hasSection(session, 'INVOICES_MANAGE')

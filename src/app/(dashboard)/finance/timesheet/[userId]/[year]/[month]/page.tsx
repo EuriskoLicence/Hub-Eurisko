@@ -9,13 +9,14 @@ import { MonthGrid } from '@/components/timesheet/MonthGrid'
 const IT_MONTHS = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno',
                    'Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre']
 
-type Props = { params: { userId: string; year: string; month: string } }
+type Props = { params: Promise<{ userId: string; year: string; month: string }> }
 
 export async function generateMetadata({ params }: Props) {
   return { title: 'Finance — Consuntivazione utente' }
 }
 
-export default async function FinanceTimesheetPage({ params }: Props) {
+export default async function FinanceTimesheetPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'FINANCE_DASHBOARD')) redirect('/dashboard')
 

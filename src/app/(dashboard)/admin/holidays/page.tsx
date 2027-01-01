@@ -7,9 +7,10 @@ import { CalendarDays } from 'lucide-react'
 
 export const metadata = { title: 'Festività' }
 
-type Props = { searchParams: { year?: string } }
+type Props = { searchParams: Promise<{ year?: string }> }
 
-export default async function AdminHolidaysPage({ searchParams }: Props) {
+export default async function AdminHolidaysPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'PARAM_HOLIDAYS')) redirect('/dashboard')
 

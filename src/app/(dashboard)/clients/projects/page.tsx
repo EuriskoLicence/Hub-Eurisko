@@ -11,9 +11,10 @@ import { ResponsibleFilter } from '@/components/ui/ResponsibleFilter'
 
 export const metadata = { title: 'Progetti' }
 
-type Props = { searchParams: { onlyActive?: string; responsibleId?: string } }
+type Props = { searchParams: Promise<{ onlyActive?: string; responsibleId?: string }> }
 
-export default async function ProjectsListPage({ searchParams }: Props) {
+export default async function ProjectsListPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

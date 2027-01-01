@@ -20,7 +20,8 @@ function fmtDate(iso: string) {
   return `${d}/${m}/${y}`
 }
 
-export default async function RipartizioniFatturePage({ searchParams }: { searchParams: SP }) {
+export default async function RipartizioniFatturePage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'INVOICES_VIEW')) redirect('/dashboard')
 

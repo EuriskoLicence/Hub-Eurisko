@@ -3,10 +3,8 @@ import { auth } from '@/auth'
 import { getPresignedGetUrl, deleteObject } from '@/lib/r2'
 import { hasSection } from '@/lib/permissions/auth-helpers'
 
-export async function GET(
-  req:     NextRequest,
-  { params }: { params: { key: string[] } },
-) {
+export async function GET(req:     NextRequest, props: { params: Promise<{ key: string[] }> }) {
+  const params = await props.params;
   const session = await auth()
   if (!session) return NextResponse.json({ error: 'Non autenticato' }, { status: 401 })
 
@@ -47,10 +45,8 @@ export async function GET(
   return NextResponse.redirect(url)
 }
 
-export async function DELETE(
-  _req:    NextRequest,
-  { params }: { params: { key: string[] } },
-) {
+export async function DELETE(_req:    NextRequest, props: { params: Promise<{ key: string[] }> }) {
+  const params = await props.params;
   const session = await auth()
   if (!session) return NextResponse.json({ error: 'Non autenticato' }, { status: 401 })
 

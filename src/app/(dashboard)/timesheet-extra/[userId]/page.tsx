@@ -9,11 +9,13 @@ import { ArrowLeft, User } from 'lucide-react'
 export const metadata = { title: 'Consuntivazione extra' }
 
 type Props = {
-  params:       { userId: string }
-  searchParams: { year?: string }
+  params: Promise<{ userId: string }>
+  searchParams: Promise<{ year?: string }>
 }
 
-export default async function TimesheetExtraUserYearPage({ params, searchParams }: Props) {
+export default async function TimesheetExtraUserYearPage(props: Props) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'TIMESHEET_EXTRA')) redirect('/dashboard')
 

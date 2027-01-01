@@ -9,13 +9,14 @@ import { ExpenseGrid } from '@/components/expenses/ExpenseGrid'
 const IT_MONTHS = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno',
                    'Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre']
 
-type Props = { params: { userId: string; year: string; month: string } }
+type Props = { params: Promise<{ userId: string; year: string; month: string }> }
 
 export async function generateMetadata({ params }: Props) {
   return { title: 'Finance — Nota spese utente' }
 }
 
-export default async function FinanceExpensePage({ params }: Props) {
+export default async function FinanceExpensePage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'FINANCE_DASHBOARD')) redirect('/dashboard')
 

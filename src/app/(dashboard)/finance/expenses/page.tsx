@@ -14,9 +14,10 @@ function getDefaultPeriod() {
   return { year: now.getFullYear(), month: now.getMonth() + 1 }
 }
 
-type Props = { searchParams: { year?: string; month?: string } }
+type Props = { searchParams: Promise<{ year?: string; month?: string }> }
 
-export default async function ExpenseDashboardPage({ searchParams }: Props) {
+export default async function ExpenseDashboardPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'FINANCE_DASHBOARD')) redirect('/dashboard')
 

@@ -5,13 +5,14 @@ import { getExpenseForMonth } from '../../detail-actions'
 import { ExpenseGrid } from '@/components/expenses/ExpenseGrid'
 import { FileSpreadsheet, FileText } from 'lucide-react'
 
-type Props = { params: { year: string; month: string } }
+type Props = { params: Promise<{ year: string; month: string }> }
 
 export async function generateMetadata() {
   return { title: 'Nota spese' }
 }
 
-export default async function ExpenseMonthPage({ params }: Props) {
+export default async function ExpenseMonthPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'EXPENSES')) redirect('/dashboard')
 

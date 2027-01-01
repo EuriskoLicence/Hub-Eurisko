@@ -8,11 +8,12 @@ import { ArrowLeft } from 'lucide-react'
 
 export const metadata = { title: 'Consuntivazione' }
 
-export default async function TimesheetListPage({
-  searchParams,
-}: {
-  searchParams: { year?: string }
-}) {
+export default async function TimesheetListPage(
+  props: {
+    searchParams: Promise<{ year?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'TIMESHEET')) redirect('/dashboard')
 

@@ -19,7 +19,8 @@ type SP = {
   conclusedFilter?: string
 }
 
-export default async function CommessePerUtentePage({ searchParams }: { searchParams: SP }) {
+export default async function CommessePerUtentePage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

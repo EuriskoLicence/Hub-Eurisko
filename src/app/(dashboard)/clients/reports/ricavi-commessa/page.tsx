@@ -26,7 +26,8 @@ function FilterSelect({ name, label, value, options, all = 'Tutti' }: {
   )
 }
 
-export default async function RicaviCommessaPage({ searchParams }: { searchParams: SP }) {
+export default async function RicaviCommessaPage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'INVOICES_VIEW')) redirect('/dashboard')
 

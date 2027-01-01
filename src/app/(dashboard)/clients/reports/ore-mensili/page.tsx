@@ -28,7 +28,8 @@ type SP = {
   days?:          string   // '1' = visualizza in giornate (ore / 8)
 }
 
-export default async function OreMensiliPage({ searchParams }: { searchParams: SP }) {
+export default async function OreMensiliPage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

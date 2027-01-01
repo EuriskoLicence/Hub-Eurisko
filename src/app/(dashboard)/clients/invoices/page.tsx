@@ -11,9 +11,10 @@ import { OnlyOpenToggle } from '@/components/ui/OnlyOpenToggle'
 
 export const metadata = { title: 'Fatturazione' }
 
-type Props = { searchParams: { clientId?: string; type?: string; onlyUnbalanced?: string } }
+type Props = { searchParams: Promise<{ clientId?: string; type?: string; onlyUnbalanced?: string }> }
 
-export default async function InvoicesListPage({ searchParams }: Props) {
+export default async function InvoicesListPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'INVOICES_VIEW')) redirect('/dashboard')
 

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 npm run dev          # Start dev server (http://localhost:3000)
-npm run build        # Production build (runs type-check + lint)
+npm run build        # Production build (runs type-check, not lint)
 npm run lint         # ESLint
 npm run test         # Run tests (Vitest)
 npm run test:watch   # Watch mode
@@ -22,7 +22,7 @@ node --env-file=.env.local -e "require('tsx/cjs'); require('./src/db/seed.ts')"
 
 ## Stack
 
-- **Next.js 14.2.35** App Router, server components + server actions
+- **Next.js 16** (React 19, Turbopack) App Router, server components + server actions; `params`/`searchParams` are Promises: always `await` them
 - **NextAuth v5 beta** — JWT sessions (8h), credentials provider
 - **Drizzle ORM** + **Neon PostgreSQL** (serverless)
 - **Tailwind CSS** + Radix UI + Lucide icons
@@ -33,12 +33,12 @@ node --env-file=.env.local -e "require('tsx/cjs'); require('./src/db/seed.ts')"
 
 ## Architecture
 
-### Auth split (Edge Runtime constraint)
-Middleware runs on the Edge runtime and cannot import Node.js-only modules (`bcryptjs`, DB).
+### Auth split (lightweight proxy)
+`src/proxy.ts` (formerly `middleware.ts`, renamed in Next 16) runs on every request: keep it light, without `bcryptjs` or DB.
 
 - **`src/auth.config.ts`** — Edge-safe: JWT callbacks, session shape, pages config. No DB, no bcrypt.
 - **`src/auth.ts`** — Node.js only: extends authConfig, adds Credentials provider (bcryptjs + DB).
-- **`src/middleware.ts`** — Imports only `authConfig`. Handles: unauthenticated → `/login`, `mustChangePassword` → `/change-password`.
+- **`src/proxy.ts`** — Imports only `authConfig`. Handles: unauthenticated → `/login`, `mustChangePassword` → `/change-password`.
 
 ### Permissions model
 Sections (hardcoded in `src/lib/permissions/sections.ts`) → Profiles (group of sections) → Roles (group of profiles) → Users.

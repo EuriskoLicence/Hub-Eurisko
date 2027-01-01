@@ -10,9 +10,10 @@ import { ChevronRight } from 'lucide-react'
 
 export const metadata = { title: 'Clienti' }
 
-type Props = { searchParams: { onlyActive?: string } }
+type Props = { searchParams: Promise<{ onlyActive?: string }> }
 
-export default async function ClientsPage({ searchParams }: Props) {
+export default async function ClientsPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'CLIENTS_VIEW')) redirect('/dashboard')
 

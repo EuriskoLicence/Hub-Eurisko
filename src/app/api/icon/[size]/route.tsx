@@ -1,12 +1,10 @@
 import { ImageResponse } from 'next/og'
 import { NextRequest } from 'next/server'
 
-export const runtime = 'edge'
+export const runtime = 'nodejs'
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { size: string } },
-) {
+export async function GET(req: NextRequest, props: { params: Promise<{ size: string }> }) {
+  const params = await props.params;
   const size    = params.size === '512' ? 512 : 192
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? `https://${req.headers.get('host')}`
   const logoUrl = `${baseUrl}/favicon-64.png`

@@ -5,19 +5,21 @@ import { getTimesheetExtraPageDataForUser } from './actions'
 import { ExtraMonthGrid } from '@/components/timesheet/ExtraMonthGrid'
 import { FileSpreadsheet, FileText } from 'lucide-react'
 
-type Props = { params: { userId: string; year: string; month: string } }
+type Props = { params: Promise<{ userId: string; year: string; month: string }> }
 
 const IT_MONTHS = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno',
                    'Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre']
 
-export async function generateMetadata({ params }: Props) {
+export async function generateMetadata(props: Props) {
+  const params = await props.params;
   const y = parseInt(params.year)
   const m = parseInt(params.month)
   if (isNaN(y) || isNaN(m) || m < 1 || m > 12) return {}
   return { title: `Consuntivazione extra — ${IT_MONTHS[m - 1]} ${y}` }
 }
 
-export default async function TimesheetExtraUserGridPage({ params }: Props) {
+export default async function TimesheetExtraUserGridPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'TIMESHEET_EXTRA')) redirect('/dashboard')
 

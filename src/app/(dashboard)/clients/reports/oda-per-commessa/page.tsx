@@ -38,7 +38,8 @@ function fmtDate(s: string | null) {
   return new Date(s + 'T00:00:00').toLocaleDateString('it-IT')
 }
 
-export default async function OdaPerCommessaReportPage({ searchParams }: { searchParams: SP }) {
+export default async function OdaPerCommessaReportPage(props: { searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'PURCHASE_ORDERS_VIEW')) redirect('/dashboard')
 

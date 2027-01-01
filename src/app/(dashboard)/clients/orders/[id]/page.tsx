@@ -14,11 +14,12 @@ import { OrderHeaderEdit }       from '@/components/orders/OrderHeaderEdit'
 import { OrderAttachmentsManager } from '@/components/orders/OrderAttachmentsManager'
 import { OrderLinesGrid }        from '@/components/orders/OrderLinesGrid'
 
-type Props = { params: { id: string } }
+type Props = { params: Promise<{ id: string }> }
 
 export const metadata = { title: 'Dettaglio OdA' }
 
-export default async function PurchaseOrderDetailPage({ params }: Props) {
+export default async function PurchaseOrderDetailPage(props: Props) {
+  const params = await props.params;
   const session = await auth()
   if (!session || !hasSection(session, 'PURCHASE_ORDERS_VIEW')) redirect('/dashboard')
   const canManage = hasSection(session, 'PURCHASE_ORDERS_MANAGE')

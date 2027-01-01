@@ -12,9 +12,10 @@ import { OdaReminderBanner } from '@/components/orders/OdaReminderBanner'
 
 export const metadata = { title: 'Ordini di Acquisto' }
 
-type Props = { searchParams: { clientId?: string; responsibleId?: string; onlyOpen?: string; onlyNoAttachments?: string } }
+type Props = { searchParams: Promise<{ clientId?: string; responsibleId?: string; onlyOpen?: string; onlyNoAttachments?: string }> }
 
-export default async function PurchaseOrdersListPage({ searchParams }: Props) {
+export default async function PurchaseOrdersListPage(props: Props) {
+  const searchParams = await props.searchParams;
   const session = await auth()
   if (!session || !hasSection(session, 'PURCHASE_ORDERS_VIEW')) redirect('/dashboard')
 

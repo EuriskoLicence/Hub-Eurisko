@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { useFormState, useFormStatus } from 'react-dom'
+import { useActionState, useState } from 'react'
+import { useFormStatus } from 'react-dom'
 import { loginAction, type LoginState } from './actions'
 import { Eye, EyeOff } from 'lucide-react'
 
@@ -23,8 +23,10 @@ function SubmitButton() {
 }
 
 export default function LoginPage() {
-  const [state, formAction] = useFormState(loginAction, initialState)
+  const [state, formAction] = useActionState(loginAction, initialState)
   const [showPassword, setShowPassword] = useState(false)
+  // Controllato: React 19 svuota i campi del form dopo l'invio, l'email deve restare
+  const [email, setEmail] = useState('')
 
   return (
     <div className="relative min-h-screen flex items-center justify-center px-4">
@@ -75,6 +77,8 @@ export default function LoginPage() {
                 id="email"
                 name="email"
                 type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
                 required
                 placeholder="mario.rossi@euriskosrl.it"
