@@ -1,12 +1,14 @@
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { hasSection } from '@/lib/permissions/auth-helpers'
+import { fmtItDate } from '@/lib/day-rates'
 import {
   getCommessePerUtente,
   getFilterUsers,
   getFilterEngagements,
   getFilterResponsibili,
   type ConclusedFilter,
+  type ValidityFilter,
 } from './actions'
 import { BarChart2, FileSpreadsheet, Users, CheckCircle2 } from 'lucide-react'
 
@@ -17,6 +19,7 @@ type SP = {
   engagementId?:    string
   responsibleId?:   string
   conclusedFilter?: string
+  validityFilter?:  string
 }
 
 export default async function CommessePerUtentePage(props: { searchParams: Promise<SP> }) {
@@ -32,9 +35,14 @@ export default async function CommessePerUtentePage(props: { searchParams: Promi
       ? (searchParams.conclusedFilter as ConclusedFilter)
       : 'all'
   ) as ConclusedFilter
+  const validityFilter   = (
+    ['all', 'valid', 'expired'].includes(searchParams.validityFilter ?? '')
+      ? searchParams.validityFilter
+      : 'all'
+  ) as ValidityFilter
 
   const [rows, allUsers, allEngagements, allResponsibili] = await Promise.all([
-    getCommessePerUtente({ userId, engagementId, responsibleId, conclusedFilter }),
+    getCommessePerUtente({ userId, engagementId, responsibleId, conclusedFilter, validityFilter }),
     getFilterUsers(),
     getFilterEngagements(),
     getFilterResponsibili(),
@@ -45,6 +53,7 @@ export default async function CommessePerUtentePage(props: { searchParams: Promi
   if (engagementId)                 exportParams.set('engagementId',    engagementId)
   if (responsibleId)                exportParams.set('responsibleId',   responsibleId)
   if (conclusedFilter !== 'all')    exportParams.set('conclusedFilter', conclusedFilter)
+  if (validityFilter !== 'all')     exportParams.set('validityFilter',  validityFilter)
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -119,6 +128,19 @@ export default async function CommessePerUtentePage(props: { searchParams: Promi
             </select>
           </div>
 
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Validità</label>
+            <select
+              name="validityFilter"
+              defaultValue={validityFilter}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+            >
+              <option value="all">Tutte</option>
+              <option value="valid">Solo valide oggi</option>
+              <option value="expired">Solo scadute</option>
+            </select>
+          </div>
+
           <div className="flex items-center gap-2">
             <button
               type="submit"
@@ -159,12 +181,13 @@ export default async function CommessePerUtentePage(props: { searchParams: Promi
           <p className="text-sm text-gray-400">Nessun risultato per i filtri selezionati.</p>
         </div>
       ) : (
-        <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+        <div className="rounded-xl border border-gray-200 bg-white overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Utente</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Commessa</th>
+                <th className="text-center px-4 py-3 font-medium text-gray-600 whitespace-nowrap">Fine validità</th>
                 <th className="text-center px-4 py-3 font-medium text-gray-600">Conclusa</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Responsabile commessa</th>
               </tr>
@@ -181,6 +204,17 @@ export default async function CommessePerUtentePage(props: { searchParams: Promi
                     <td className="px-4 py-3 text-gray-700">
                       <span className="font-mono text-xs text-gray-400 mr-2">{r.engagementCode}</span>
                       {r.engagementName}
+                    </td>
+                    <td className="px-4 py-3 text-center tabular-nums whitespace-nowrap">
+                      {r.validUntil
+                        ? <span
+                            className={r.expired ? 'text-red-600 font-medium' : 'text-gray-700'}
+                            title={r.expired ? 'Commessa scaduta' : undefined}
+                          >
+                            {fmtItDate(r.validUntil)}
+                          </span>
+                        : <span className="text-xs text-gray-300" title="Senza scadenza">—</span>
+                      }
                     </td>
                     <td className="px-4 py-3 text-center">
                       {r.conclusa

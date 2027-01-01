@@ -1,6 +1,6 @@
 'use server'
 
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { auth } from '@/auth'
 import { db } from '@/db'
@@ -19,6 +19,8 @@ export type CommessaUtenteRow = {
   engagementId:    string
   engagementCode:  string
   engagementName:  string
+  validUntil:      string | null  // YYYY-MM-DD, null = senza scadenza
+  expired:         boolean        // l'ultimo giorno di validità è compreso
   conclusa:        boolean
   responsibleId:   string
   responsibleName: string   // "Cognome Nome"
@@ -27,12 +29,19 @@ export type CommessaUtenteRow = {
 export type FilterOption = { id: string; label: string }
 
 export type ConclusedFilter = 'all' | 'open' | 'closed'
+export type ValidityFilter  = 'all' | 'valid' | 'expired'
+
+/** Valore salvato quando la commessa non ha una scadenza */
+const NO_EXPIRY = '2999-12-31'
+
+const isExpired = sql<boolean>`${engagements.validUntil} < CURRENT_DATE`
 
 export type CommessaUtenteFilters = {
   userId:          string | null
   engagementId:    string | null
   responsibleId:   string | null
   conclusedFilter: ConclusedFilter
+  validityFilter:  ValidityFilter
 }
 
 // ─── Dati report ─────────────────────────────────────────────────────────────
@@ -49,6 +58,8 @@ export async function getCommessePerUtente(
     filters.responsibleId                ? eq(projects.responsibleUserId,   filters.responsibleId) : undefined,
     filters.conclusedFilter === 'open'   ? eq(engagements.conclusa, false)                          : undefined,
     filters.conclusedFilter === 'closed' ? eq(engagements.conclusa, true)                           : undefined,
+    filters.validityFilter === 'valid'   ? sql`NOT (${isExpired})`                                  : undefined,
+    filters.validityFilter === 'expired' ? isExpired                                               : undefined,
   ].filter(Boolean) as ReturnType<typeof eq>[]
 
   const rows = await db
@@ -61,6 +72,8 @@ export async function getCommessePerUtente(
       projectCode:      projects.code,
       engagementCode:   engagements.code,
       engagementName:   engagements.name,
+      validUntil:       engagements.validUntil,
+      expired:          isExpired,
       conclusa:         engagements.conclusa,
       responsibleId:    projects.responsibleUserId,
       responsibleLast:  responsibleUser.lastName,
@@ -85,6 +98,8 @@ export async function getCommessePerUtente(
     engagementId:    r.engagementId,
     engagementCode:  `${r.clientCode}-${r.projectCode}-${r.engagementCode}`,
     engagementName:  r.engagementName,
+    validUntil:      r.validUntil === NO_EXPIRY ? null : r.validUntil,
+    expired:         r.expired,
     conclusa:        r.conclusa,
     responsibleId:   r.responsibleId,
     responsibleName: `${r.responsibleLast} ${r.responsibleFirst}`,
