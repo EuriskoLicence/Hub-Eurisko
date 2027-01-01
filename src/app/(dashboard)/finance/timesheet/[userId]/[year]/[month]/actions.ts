@@ -1,22 +1,19 @@
 'use server'
 
-import { and, eq, gte, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import {
   timesheetEntries,
   timesheetMonths,
-  engagementUsers,
-  engagements,
-  projects,
-  clients,
   absenceTypes,
   users,
 } from '@/db/schema'
 import { requireSection } from '@/lib/permissions/auth-helpers'
 import { getMonthCalendar } from '@/lib/italian-calendar'
+import { getEngagementsByIds } from '@/lib/user-engagements'
 import type {
-  TimesheetPageData,
+  OrdinaryTimesheetPageData,
   CalendarDaySerialized,
   MonthStatusRecord,
 } from '@/types/timesheet'
@@ -29,7 +26,7 @@ function isFutureMonth(year: number, month: number): boolean {
     (year === now.getFullYear() && month > now.getMonth() + 1)
 }
 
-export type FinanceTimesheetViewData = TimesheetPageData & {
+export type FinanceTimesheetViewData = OrdinaryTimesheetPageData & {
   targetUserName: string
 }
 
@@ -99,27 +96,8 @@ export async function getFinanceTimesheetView(
     notes:         r.notes ?? null,
   }))
 
-  // Commesse dell'utente target
-  const engRows = await db
-    .select({
-      id:          engagements.id,
-      name:        engagements.name,
-      code:        engagements.code,
-      projectName: projects.name,
-      clientName:  clients.name,
-    })
-    .from(engagementUsers)
-    .innerJoin(engagements, eq(engagementUsers.engagementId, engagements.id))
-    .innerJoin(projects,    eq(engagements.projectId,        projects.id))
-    .innerJoin(clients,     eq(projects.clientId,            clients.id))
-    .where(
-      and(
-        eq(engagementUsers.userId, targetUserId),
-        eq(projects.active,        true),
-        eq(clients.active,         true),
-        gte(engagements.validUntil, sql`CURRENT_DATE`),
-      ),
-    )
+  // Vista in sola lettura: servono solo i nomi delle commesse usate
+  const usedEngagements = await getEngagementsByIds(entryRows.map((r) => r.engagementId))
 
   // Voci assenza attive
   const absRows = await db
@@ -146,7 +124,8 @@ export async function getFinanceTimesheetView(
     isFuture:       isFutureMonth(year, month),
     monthStatus,
     entries:        entryRecords,
-    engagements:    engRows,
+    engagements:    [],
+    usedEngagements,
     absences:       absRows.map((a) => ({ id: a.id, shortCode: a.shortCode, label: a.label })),
     calendar,
     targetUserName,

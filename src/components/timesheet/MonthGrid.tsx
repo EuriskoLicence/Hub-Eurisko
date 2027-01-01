@@ -14,7 +14,7 @@ import {
   requestTimesheetAmendment,
 } from '@/app/(dashboard)/timesheet/[year]/[month]/actions'
 import type {
-  TimesheetPageData,
+  OrdinaryTimesheetPageData,
   GridRow,
   SaveEntry,
   CalendarDaySerialized,
@@ -25,7 +25,7 @@ const IT_MONTHS = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno',
 
 // ─── Utility: costruisce le righe dal stato iniziale ─────────────────────────
 
-function buildInitialRows(data: TimesheetPageData): GridRow[] {
+function buildInitialRows(data: OrdinaryTimesheetPageData): GridRow[] {
   const rowMap = new Map<string, GridRow>()
 
   for (const entry of data.entries) {
@@ -33,7 +33,7 @@ function buildInitialRows(data: TimesheetPageData): GridRow[] {
 
     if (!rowMap.has(key)) {
       if (entry.engagementId) {
-        const eng = data.engagements.find((e) => e.id === entry.engagementId)
+        const eng = data.usedEngagements.find((e) => e.id === entry.engagementId)
         rowMap.set(key, {
           type:     'engagement',
           id:       entry.engagementId,
@@ -108,7 +108,7 @@ export function MonthGrid({
   canRequestAmendment,
   readOnly = false,
 }: {
-  data:                TimesheetPageData
+  data:                OrdinaryTimesheetPageData
   canRequestAmendment: boolean
   readOnly?:           boolean
 }) {

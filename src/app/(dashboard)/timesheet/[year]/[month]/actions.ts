@@ -1,16 +1,13 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { and, eq, inArray, sql, gte } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import {
   timesheetEntries,
   timesheetMonths,
   engagementUsers,
-  engagements,
-  projects,
-  clients,
   absenceTypes,
   users,
 } from '@/db/schema'
@@ -18,8 +15,9 @@ import { requireSection, HttpError } from '@/lib/permissions/auth-helpers'
 import { getMonthCalendar } from '@/lib/italian-calendar'
 import { sendAmendmentRequestedEmail, sendAmendmentReviewedEmail } from '@/lib/email'
 import { checkEngagementBudgets } from '@/lib/engagement-budget'
+import { getEngagementsByIds, getSelectableEngagements } from '@/lib/user-engagements'
 import type {
-  TimesheetPageData,
+  OrdinaryTimesheetPageData,
   CalendarDaySerialized,
   SaveEntry,
   MonthStatusRecord,
@@ -42,7 +40,7 @@ function isFutureMonth(year: number, month: number): boolean {
 export async function getTimesheetPageData(
   year:  number,
   month: number,
-): Promise<TimesheetPageData> {
+): Promise<OrdinaryTimesheetPageData> {
   const session = await auth()
   requireSection(session, 'TIMESHEET')
   const userId = session.user.id
@@ -94,28 +92,11 @@ export async function getTimesheetPageData(
     notes:         r.notes ?? null,
   }))
 
-  // Commesse abilitate per l'utente (solo attive, escluse quelle "solo extra")
-  const engRows = await db
-    .select({
-      id:          engagements.id,
-      name:        engagements.name,
-      code:        engagements.code,
-      projectName: projects.name,
-      clientName:  clients.name,
-    })
-    .from(engagementUsers)
-    .innerJoin(engagements, eq(engagementUsers.engagementId, engagements.id))
-    .innerJoin(projects,    eq(engagements.projectId,        projects.id))
-    .innerJoin(clients,     eq(projects.clientId,            clients.id))
-    .where(
-      and(
-        eq(engagementUsers.userId,  userId),
-        eq(engagementUsers.extraOnly, false),
-        eq(projects.active,         true),
-        eq(clients.active,          true),
-        gte(engagements.validUntil, sql`CURRENT_DATE`),
-      ),
-    )
+  // Commesse selezionabili nel mese + nomi di quelle già usate (anche scadute)
+  const [engRows, usedEngagements] = await Promise.all([
+    getSelectableEngagements(userId, year, month),
+    getEngagementsByIds(entryRows.map((r) => r.engagementId)),
+  ])
 
   // Flag part time dell'utente (per filtrare le voci assenza)
   const userRow = await db
@@ -153,6 +134,7 @@ export async function getTimesheetPageData(
     monthStatus,
     entries:     entryRecords,
     engagements: engRows,
+    usedEngagements,
     absences:    absRows.map((a) => ({ id: a.id, shortCode: a.shortCode, label: a.label })),
     calendar,
   }

@@ -72,6 +72,14 @@ export type TimesheetPageData = {
   calendar:    CalendarDaySerialized[]
 }
 
+/**
+ * Consuntivazione ordinaria: `engagements` sono le commesse selezionabili nel mese,
+ * `usedEngagements` quelle già usate nelle entries (anche scadute), per mostrarne il nome.
+ */
+export type OrdinaryTimesheetPageData = TimesheetPageData & {
+  usedEngagements: EngagementOption[]
+}
+
 /** Riga della griglia (stato locale client) */
 export type GridRow = {
   type:     'engagement' | 'absence'

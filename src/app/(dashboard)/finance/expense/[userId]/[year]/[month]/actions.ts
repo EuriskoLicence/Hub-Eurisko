@@ -1,15 +1,15 @@
 'use server'
 
-import { and, eq, gte, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import {
   expenseReports, expenseLines, expenseCategories,
-  engagementUsers, engagements, projects, clients,
   users,
 } from '@/db/schema'
 import { requireSection } from '@/lib/permissions/auth-helpers'
 import { getMonthCalendar } from '@/lib/italian-calendar'
+import { getEngagementsByIds } from '@/lib/user-engagements'
 import type {
   ExpensePageData, ExpenseReportData, ExpenseRowState,
 } from '@/types/expenses'
@@ -66,28 +66,6 @@ export async function getFinanceExpenseView(
     .from(expenseCategories)
     .where(eq(expenseCategories.active, true))
 
-  // Commesse dell'utente target
-  const engRows = await db
-    .select({
-      id:          engagements.id,
-      name:        engagements.name,
-      code:        engagements.code,
-      projectName: projects.name,
-      clientName:  clients.name,
-    })
-    .from(engagementUsers)
-    .innerJoin(engagements, eq(engagementUsers.engagementId, engagements.id))
-    .innerJoin(projects,    eq(engagements.projectId,        projects.id))
-    .innerJoin(clients,     eq(projects.clientId,            clients.id))
-    .where(
-      and(
-        eq(engagementUsers.userId, targetUserId),
-        eq(projects.active,        true),
-        eq(clients.active,         true),
-        gte(engagements.validUntil, sql`CURRENT_DATE`),
-      ),
-    )
-
   // Calendario
   const calDays = await getMonthCalendar(year, month)
   const calendar: CalendarDaySerialized[] = calDays.map((d) => ({
@@ -133,10 +111,13 @@ export async function getFinanceExpenseView(
     savedKmRate = lineRows.find((l) => l.tariffaKm)?.tariffaKm ?? null
     const effectiveKmRate = savedKmRate ?? userTariffaKm
 
+    // Nomi delle commesse usate, anche se scadute
+    const usedEngagements = await getEngagementsByIds(lineRows.map((l) => l.engagementId))
+
     for (const line of lineRows) {
       const rowKey = `${line.categoryId}|${line.engagementId ?? ''}`
       if (!rowMap.has(rowKey)) {
-        const eng = engRows.find((e) => e.id === line.engagementId)
+        const eng = usedEngagements.find((e) => e.id === line.engagementId)
         rowMap.set(rowKey, {
           localId:            rowKey,
           categoryId:         line.categoryId,
@@ -194,7 +175,7 @@ export async function getFinanceExpenseView(
       isKmBased: c.isKmBased,
       isDayBased: c.isDayBased,
     })),
-    engagements:  engRows,
+    engagements:  [],  // vista in sola lettura: nessuna riga da aggiungere
     userTariffaKm: savedKmRate ?? userTariffaKm,
     dayRates:      {},  // vista in sola lettura: contano gli importi salvati
     calendar,

@@ -169,6 +169,13 @@ Records invoices and credit notes issued to clients, with positions matchable to
 ### Engagement extra-only flag
 `engagement_users.extra_only` (default `false`) lets the project responsible mark an assignment so the user sees that engagement only in `/timesheet-extra`, not in `/timesheet`. Toggled inline from `EngagementCard.tsx` via `setEngagementUserExtraOnly`. The ordinary timesheet query filters `extra_only = false`, but `saveTimesheetEntries` adds back engagements already referenced by existing entries of the same `(user, year, month)` so historical rows on engagements later flagged extra-only can still be edited/deleted.
 
+### Engagement lists in timesheet and expenses
+`src/lib/user-engagements.ts` keeps two lists apart (own pages and read-only Finance views):
+- `getSelectableEngagements(userId, year, month)` — what the user can pick in "Aggiungi riga": `valid_until` is compared with the first day of the month **being compiled**, not with today, so December can still be completed in January. UI rule only: the save actions do not check `valid_until`.
+- `getEngagementsByIds(ids)` — names of the engagements already used, even if expired, inactive or no longer assigned. Never look these names up in the selectable list.
+
+`/timesheet-extra` does not use this module: it still compares `valid_until` with today, also to decide which users a project responsible can manage.
+
 ### Email (Resend)
 `src/lib/email.ts` — lazy initialization (`getResend()`) to avoid build-time errors when `RESEND_API_KEY` is absent. Called fire-and-forget (no `await`) from server actions.
 

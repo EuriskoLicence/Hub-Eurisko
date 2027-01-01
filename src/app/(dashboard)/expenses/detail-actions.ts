@@ -1,17 +1,18 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { and, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { auth } from '@/auth'
 import { db } from '@/db'
 import { ATTACHMENTS_ENABLED } from '@/lib/features'
 import {
   expenseReports, expenseLines, expenseCategories, expenseCategoryRates,
-  engagementUsers, engagements, projects, clients,
+  engagementUsers,
   users,
 } from '@/db/schema'
 import { requireSection, HttpError } from '@/lib/permissions/auth-helpers'
 import { getMonthCalendar } from '@/lib/italian-calendar'
+import { getEngagementsByIds, getSelectableEngagements } from '@/lib/user-engagements'
 import { rateForDate, applyDayRates, toIsoDate, type DayRate } from '@/lib/day-rates'
 import { sendAmendmentRequestedEmail, sendAmendmentReviewedEmail } from '@/lib/email'
 import type {
@@ -96,28 +97,8 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
     .from(expenseCategories)
     .where(eq(expenseCategories.active, true))
 
-  // Commesse abilitate per l'utente
-  const engRows = await db
-    .select({
-      id:          engagements.id,
-      name:        engagements.name,
-      code:        engagements.code,
-      projectName: projects.name,
-      clientName:  clients.name,
-    })
-    .from(engagementUsers)
-    .innerJoin(engagements, eq(engagementUsers.engagementId, engagements.id))
-    .innerJoin(projects,    eq(engagements.projectId,        projects.id))
-    .innerJoin(clients,     eq(projects.clientId,            clients.id))
-    .where(
-      and(
-        eq(engagementUsers.userId,    userId),
-        eq(engagementUsers.extraOnly, false),  // esclude commesse "Solo extra"
-        eq(projects.active,        true),
-        eq(clients.active,         true),
-        gte(engagements.validUntil, sql`CURRENT_DATE`),
-      ),
-    )
+  // Commesse selezionabili nel mese
+  const engRows = await getSelectableEngagements(userId, year, month)
 
   // Tariffa km dell'utente
   const userRow = await db
@@ -184,11 +165,14 @@ export async function getExpenseForMonth(year: number, month: number): Promise<E
       .innerJoin(expenseCategories, eq(expenseLines.categoryId, expenseCategories.id))
       .where(eq(expenseLines.reportId, r.id))
 
+    // Nomi delle commesse già usate, anche se scadute
+    const usedEngagements = await getEngagementsByIds(lineRows.map((l) => l.engagementId))
+
     // La tariffa km è sempre quella del profilo utente (non modificabile dall'utente)
     for (const line of lineRows) {
       const rowKey = `${line.categoryId}|${line.engagementId ?? ''}`
       if (!rowMap.has(rowKey)) {
-        const eng = engRows.find((e) => e.id === line.engagementId)
+        const eng = usedEngagements.find((e) => e.id === line.engagementId)
         rowMap.set(rowKey, {
           localId:            rowKey,
           categoryId:         line.categoryId,
